@@ -154,6 +154,49 @@ class PhoneActionTests(unittest.TestCase):
                 self.assertEqual(response.status_code, expected)
                 self.assertFalse(input_paths[-1].exists())
 
+    def test_screen_lock_requires_authorization_and_empty_body(self):
+        url = "/api/screen/lock"
+        self.assertEqual(self.client.post(url).status_code, 401)
+        headers = self.sign_in()
+        with patch.object(self.operations, "lock_screen", new=AsyncMock()) as lock:
+            self.assertEqual(self.client.post(url, headers={"Origin": ORIGIN}).status_code, 403)
+            self.assertEqual(self.client.post(url, headers={**headers, "Origin": "https://other.example"}).status_code, 403)
+            self.assertEqual(self.client.post(url, headers=headers, json={"action": "suspend"}).status_code, 400)
+            lock.assert_not_called()
+
+    def test_screen_lock_calls_gnome_and_preserves_live_dashboard_session(self):
+        headers = self.sign_in()
+        self.operations.desktop_available = True
+        self.operations.metrics.append({"at": 1, "cpu": 12.0})
+        with self.client.websocket_connect("wss://laptop.test.ts.net/ws", headers={"Origin": ORIGIN}) as socket:
+            self.assertEqual(socket.receive_json()["sample"]["at"], 1)
+            with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
+                    patch("rc_dashboard.operations.execute", new=AsyncMock(return_value=(0, ""))) as execute:
+                response = self.client.post("/api/screen/lock", headers=headers)
+                self.assertEqual(response.status_code, 202)
+                execute.assert_awaited_once_with(
+                    ["/usr/bin/gdbus", "call", "--session", "--dest", "org.gnome.ScreenSaver",
+                     "--object-path", "/org/gnome/ScreenSaver", "--method", "org.gnome.ScreenSaver.Lock"],
+                    timeout=5,
+                )
+            self.operations.metrics.append({"at": 2, "cpu": 18.0})
+            self.assertEqual(socket.receive_json()["sample"]["at"], 2)
+            self.assertEqual(self.client.get("/api/session").status_code, 200)
+
+    def test_screen_lock_reports_desktop_unavailable_and_lock_failure(self):
+        headers = self.sign_in()
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=False)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock()) as execute:
+            response = self.client.post("/api/screen/lock", headers=headers)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["detail"], "Sign in to GNOME on the laptop first.")
+            execute.assert_not_called()
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock(side_effect=TimeoutError)):
+            response = self.client.post("/api/screen/lock", headers=headers)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["detail"], "GNOME could not lock the screen.")
+
 
 class TransferCleanupTests(unittest.IsolatedAsyncioTestCase):
     async def test_interrupted_upload_removes_partial_file(self):

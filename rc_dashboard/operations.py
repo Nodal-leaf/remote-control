@@ -188,6 +188,19 @@ class Operations:
     async def open_link(self, url):
         return await self._launch_desktop(["/usr/bin/firefox-esr", "--new-tab", url])
 
+    async def lock_screen(self):
+        if not await self.check_desktop():
+            return False, "Sign in to GNOME on the laptop first."
+        try:
+            code, _ = await execute(
+                ["/usr/bin/gdbus", "call", "--session", "--dest", "org.gnome.ScreenSaver",
+                 "--object-path", "/org/gnome/ScreenSaver", "--method", "org.gnome.ScreenSaver.Lock"],
+                timeout=5,
+            )
+        except (OSError, TimeoutError):
+            code = 1
+        return (True, "") if code == 0 else (False, "GNOME could not lock the screen.")
+
     async def show_message(self, text):
         popup = Path(__file__).with_name("message_popup.py").resolve()
         try:

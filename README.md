@@ -4,6 +4,8 @@ Control a Debian laptop from your phone using a private Tailscale HTTPS address.
 
 The battery card shows the current percentage and whether the laptop is plugged in. Open **Processes** and choose **CPU** or **RAM** to see the top 10 processes by usage. These readings update about every five seconds.
 
+Tap **Lock screen** to lock the signed-in GNOME session. The dashboard and any open dashboard shell stay connected while the laptop is awake and online.
+
 Tap **Open shell** and re-enter your dashboard passphrase. The terminal starts in your home directory with the permissions of your Debian account. Tap **Keyboard** to bring up your phone keyboard or use the terminal's touch keys. The laptop supports one shell at a time. **Close shell**, signing out, or losing the connection ends the session.
 
 **File transfers** lets you upload up to 100 MB per file and download files from the `Dashboard Transfers` folder inside your laptop's Downloads folder. Copy a file into that folder on Debian and tap **Refresh** on the phone to download it. Uploading a file with the same name keeps both copies.
@@ -28,7 +30,7 @@ Use `./setup.sh check` to verify the service and HTTPS endpoint, `./setup.sh rel
 
 ### Manual setup
 
-1. Install Python with venv support, Node.js **20.19+** or **22.12+**, npm, `gtk-launch`, and the GTK 4 bindings for message popups. Debian 13 provides these via `sudo apt install python3-venv nodejs npm libgtk-3-bin python3-gi gir1.2-gtk-4.0`. Install Firefox ESR and GNOME Files if you want to use the default app buttons. For dashboard logs, check that `journalctl --user -b -n 5` can read your user journal. If the laptop uses a volatile journal, follow Debian's `journald.conf(5)` instructions for enabling persistent journal storage with per-user journals.
+1. Install Python with venv support, Node.js **20.19+** or **22.12+**, npm, `gdbus` for the GNOME screen lock, `gtk-launch`, and the GTK 4 bindings for message popups. Debian 13 provides these via `sudo apt install python3-venv nodejs npm libglib2.0-bin libgtk-3-bin python3-gi gir1.2-gtk-4.0`. Install Firefox ESR and GNOME Files if you want to use the default app buttons. For dashboard logs, check that `journalctl --user -b -n 5` can read your user journal. If the laptop uses a volatile journal, follow Debian's `journald.conf(5)` instructions for enabling persistent journal storage with per-user journals.
 2. [Install Tailscale on the laptop](https://tailscale.com/docs/install/linux) and phone and connect them to the same tailnet. Enable HTTPS certificates for the tailnet and restrict access to this laptop on TCP port 443 to your account. If the tailnet already has a broad allow rule, narrow it so it also respects this restriction. [Tailscale grants](https://tailscale.com/docs/features/access-control/grants)
 3. From this repository, build and install:
 

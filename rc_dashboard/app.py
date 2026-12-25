@@ -262,6 +262,14 @@ def create_app(settings: Settings, operations: Operations | None = None):
             raise HTTPException(409, message)
         return {"ok": True}
 
+    @app.post("/api/screen/lock", status_code=202, dependencies=[Depends(mutation), Depends(empty_body)])
+    async def lock_screen():
+        ok, message = await host.lock_screen()
+        LOG.info("screen lock result accepted=%s", ok)
+        if not ok:
+            raise HTTPException(409, message)
+        return {"ok": True}
+
     @app.post("/api/links/open", status_code=202, dependencies=[Depends(mutation)])
     async def open_link(body: OpenLink = Depends(parse_link)):
         ok, message = await host.open_link(body.url)
