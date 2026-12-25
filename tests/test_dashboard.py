@@ -74,6 +74,26 @@ def test_websocket_requires_own_origin_and_session(dashboard):
         assert socket.receive()["code"] == 1008
 
 
+def test_authenticated_state_contains_telemetry_and_streams_changes(dashboard):
+    client, operations = dashboard
+    operations.battery = {"percent": 82.5, "plugged_in": False}
+    row = {"pid": 123, "name": "worker", "cpu_percent": 134.0, "ram_bytes": 32768}
+    operations.processes = {"by_cpu": [row], "by_ram": [row]}
+
+    sign_in(client)
+    snapshot = client.get("/api/state").json()
+    assert snapshot["battery"] == operations.battery
+    assert snapshot["processes"] == operations.processes
+
+    with client.websocket_connect("wss://laptop.test.ts.net/ws", headers={"Origin": ORIGIN}) as socket:
+        assert socket.receive_json()["state"]["processes"] == snapshot["processes"]
+        operations.battery = {"percent": 82.0, "plugged_in": True}
+        operations.processes = {"by_cpu": [], "by_ram": []}
+        updated = socket.receive_json()["state"]
+        assert updated["battery"] == operations.battery
+        assert updated["processes"] == operations.processes
+
+
 def test_poweroff_requires_passphrase_again(dashboard):
     client, operations = dashboard
     headers = sign_in(client)

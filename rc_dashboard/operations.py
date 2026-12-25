@@ -18,6 +18,56 @@ if TYPE_CHECKING:
 LOG = logging.getLogger("rc_dashboard")
 OUTPUT_LIMIT = 32 * 1024
 SYSTEMCTL = "/usr/bin/systemctl"
+TELEMETRY_INTERVAL = 5
+PROCESS_LIMIT = 10
+
+
+def read_battery():
+    try:
+        battery = psutil.sensors_battery()
+    except (psutil.Error, OSError):
+        return None
+    if battery is None:
+        return None
+    return {"percent": battery.percent, "plugged_in": battery.power_plugged}
+
+
+def read_processes(previous):
+    try:
+        pids = psutil.pids()
+    except (psutil.Error, OSError):
+        return None, {}
+
+    sampled_at = time.monotonic()
+    current = {}
+    rows = []
+    for pid in pids:
+        try:
+            process = psutil.Process(pid)
+            with process.oneshot():
+                identity = (pid, process.create_time())
+                times = process.cpu_times()
+                # Linux process names can contain non-UTF-8 bytes.
+                name = process.name()[:128].encode("utf-8", "replace").decode("utf-8")
+                ram_bytes = process.memory_info().rss
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+            continue
+
+        cpu_time = times.user + times.system
+        current[identity] = (sampled_at, cpu_time)
+        cpu_percent = None
+        if identity in previous:
+            last_at, last_cpu = previous[identity]
+            if sampled_at > last_at and cpu_time >= last_cpu:
+                cpu_percent = round(100 * (cpu_time - last_cpu) / (sampled_at - last_at), 1)
+        rows.append({"pid": pid, "name": name, "cpu_percent": cpu_percent, "ram_bytes": ram_bytes})
+
+    by_cpu = sorted(
+        (row for row in rows if row["cpu_percent"] is not None),
+        key=lambda row: (-row["cpu_percent"], row["pid"]),
+    )[:PROCESS_LIMIT]
+    by_ram = sorted(rows, key=lambda row: (-row["ram_bytes"], row["pid"]))[:PROCESS_LIMIT]
+    return {"by_cpu": by_cpu, "by_ram": by_ram}, current
 
 
 async def execute(argv, *, timeout=10, cwd=None, output=None):
@@ -75,6 +125,8 @@ class Operations:
     def __init__(self, actions: Actions):
         self.actions = actions
         self.metrics = deque(maxlen=300)
+        self.battery = None
+        self.processes = None
         self.runs: dict[str, Run] = {}
         self.tasks: set[asyncio.Task] = set()
         self.desktop_available = False
@@ -84,6 +136,7 @@ class Operations:
 
     def start(self):
         self._task(self.sample_metrics())
+        self._task(self.sample_telemetry())
         self._task(self.poll_host())
 
     def _task(self, coroutine):
@@ -105,6 +158,13 @@ class Operations:
             self.metrics.append({"at": int(time.time() * 1000), "cpu": psutil.cpu_percent(),
                                  "ram": ram.percent, "ram_used": ram.total - ram.available,
                                  "ram_total": ram.total})
+
+    async def sample_telemetry(self):
+        previous = {}
+        while True:
+            self.battery = await asyncio.to_thread(read_battery)
+            self.processes, previous = await asyncio.to_thread(read_processes, previous)
+            await asyncio.sleep(TELEMETRY_INTERVAL)
 
     async def poll_host(self):
         while True:
@@ -171,6 +231,8 @@ class Operations:
 
     def live_state(self):
         return {"desktop_available": self.desktop_available,
+                "battery": self.battery,
+                "processes": self.processes,
                 "runs": [asdict(run) for run in reversed(self.runs.values())]}
 
     async def poweroff(self):

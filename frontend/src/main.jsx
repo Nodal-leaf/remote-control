@@ -114,6 +114,22 @@ function Metric({ label, variant, value, history, detail, id }) {
   </article>;
 }
 
+function Battery({ battery }) {
+  let status = 'Waiting for readings';
+  if (battery === null) status = 'Battery reading unavailable';
+  else if (battery?.plugged_in === true) status = 'Plugged in';
+  else if (battery?.plugged_in === false) status = 'On battery';
+  else if (battery) status = 'Power source unknown';
+
+  return <article className="panel metric battery-card">
+    <h3>Battery</h3>
+    <div className="battery-reading">
+      <strong>{battery ? `${Math.round(battery.percent)}%` : '—'}</strong>
+      <p>{status}</p>
+    </div>
+  </article>;
+}
+
 function SignIn({ onSignIn, initializing }) {
   const [secret, setSecret] = useState('');
   const [error, setError] = useState('');
@@ -157,6 +173,38 @@ function fileSize(bytes) {
   if (bytes >= 1_000_000) return `${formatSize.format(bytes / 1_000_000)} MB`;
   if (bytes >= 1_000) return `${formatSize.format(bytes / 1_000)} KB`;
   return `${bytes} B`;
+}
+
+function Processes({ processes }) {
+  const [ranking, setRanking] = useState('by_cpu');
+  const rows = processes?.[ranking] ?? [];
+  let empty = 'Waiting for process readings';
+  if (processes === null) empty = 'Process readings unavailable';
+  else if (processes?.by_ram.length === 0) empty = 'No processes found';
+  else if (processes) empty = 'Measuring CPU usage…';
+
+  return <details className="panel processes">
+    <summary>Processes</summary>
+    <div className="process-body">
+      <div className="button-row" role="group" aria-label="Rank processes by">
+        <button type="button" aria-pressed={ranking === 'by_cpu'} onClick={() => setRanking('by_cpu')}>CPU</button>
+        <button type="button" aria-pressed={ranking === 'by_ram'} onClick={() => setRanking('by_ram')}>RAM</button>
+      </div>
+      {rows.length === 0 ? <p>{empty}</p> : <>
+        <table className="process-table" aria-label={ranking === 'by_cpu' ? 'Top processes by CPU' : 'Top processes by RAM'}>
+          <thead><tr><th scope="col">Process</th><th scope="col">CPU</th><th scope="col">RAM</th></tr></thead>
+          <tbody>{rows.map(row => <tr key={row.pid}>
+            <th scope="row">{row.name || 'Unknown process'} <span>PID {row.pid}</span></th>
+            <td>{row.cpu_percent === null ? '—' : `${formatSize.format(row.cpu_percent)}%`}</td>
+            <td>{row.ram_bytes >= 1024 ** 3
+              ? gib(row.ram_bytes)
+              : `${formatSize.format(row.ram_bytes / 1024 ** 2)} MiB`}</td>
+          </tr>)}</tbody>
+        </table>
+        <p>100% CPU equals one fully used core.</p>
+      </>}
+    </div>
+  </details>;
 }
 
 function OpenLink({ csrf, disabled }) {
@@ -377,7 +425,9 @@ function Dashboard({ csrf, onSignOut }) {
         <Metric label="CPU usage" id="cpu" variant="mint" value={latest?.cpu} history={metrics} detail="All cores" />
         <Metric label="RAM usage" id="ram" variant="blue" value={latest?.ram} history={metrics}
           detail={latest ? `${gib(latest.ram_used)} of ${gib(latest.ram_total)}` : 'Waiting for readings'} />
+        <Battery battery={state?.battery} />
       </section>
+      <Processes processes={state?.processes} />
       {state && <div className="controls">
         <Shell disabled={disabled} openShell={(passphrase, signal) =>
           request('/api/shell/ticket', { method: 'POST', csrf, body: { passphrase }, signal })} />

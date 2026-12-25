@@ -11,7 +11,7 @@
   --danger: #ffaaaa;
 }
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 280px; }
+body { margin: 0; }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: clamp(1.65rem, 4vw, 2.65rem); letter-spacing: -.055em; line-height: 1.12; }
 h2 { font-size: 1.12rem; letter-spacing: -.025em; }
@@ -52,6 +52,22 @@ label { display: block; color: var(--muted); font-size: .9rem; margin-bottom: .4
 .fill { fill: var(--accent); opacity: .13; }
 .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
 .chart-labels { display: flex; justify-content: space-between; color: var(--muted); margin-top: .3rem; }
+.battery-card { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.battery-reading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: .15rem .75rem; text-align: right; }
+.battery-card strong { font-size: 1.5rem; letter-spacing: -.04em; margin: 0; }
+.processes { margin-top: 1rem; }
+.processes summary { padding: .75rem clamp(1rem, 3vw, 1.4rem); cursor: pointer; font-weight: 700; }
+.processes summary:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; border-radius: inherit; }
+.process-body { padding: 0 clamp(1rem, 3vw, 1.4rem) 1rem; }
+.process-body button[aria-pressed="true"] { color: var(--mint); border-color: var(--mint); }
+.process-body p { margin-top: .6rem; font-size: .82rem; }
+.process-table { width: 100%; border-collapse: collapse; margin-top: .65rem; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.process-table th, .process-table td { border-bottom: 1px solid var(--border); padding: .45rem .3rem; text-align: right; white-space: nowrap; }
+.process-table th:first-child { width: 100%; padding-inline-start: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.process-table td:last-child, .process-table thead th:last-child { padding-inline-end: 0; }
+.process-table tbody th { font-weight: 550; }
+.process-table thead, .process-table span { color: var(--muted); }
+.process-table span { display: block; font-size: .75rem; }
 .controls { margin-top: 1rem; align-items: start; }
 .actions h2 { margin-bottom: .7rem; }
 .actions p { font-size: .9rem; }

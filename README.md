@@ -2,6 +2,8 @@
 
 Control a Debian laptop from your phone using a private Tailscale HTTPS address. The dashboard shows live CPU and RAM usage, opens an interactive shell, runs predefined commands, launches GNOME apps on the laptop, and requests power-off.
 
+The battery card shows the current percentage and whether the laptop is plugged in. Open **Processes** and choose **CPU** or **RAM** to see the top 10 processes by usage. These readings update about every five seconds.
+
 Tap **Open shell** and re-enter your dashboard passphrase. The terminal starts in your home directory with the permissions of your Debian account. Tap **Keyboard** to bring up your phone keyboard or use the terminal's touch keys. The laptop supports one shell at a time. **Close shell**, signing out, or losing the connection ends the session.
 
 **File transfers** lets you upload up to 100 MB per file and download files from the `Dashboard Transfers` folder inside your laptop's Downloads folder. Copy a file into that folder on Debian and tap **Refresh** on the phone to download it. Uploading a file with the same name keeps both copies.
