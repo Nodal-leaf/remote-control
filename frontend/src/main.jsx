@@ -372,9 +372,9 @@ function FileTransfers({ csrf, disabled }) {
     {listError && <p className="error" role="alert">{listError}</p>}
     {loading && !listing && <p role="status">Loading files…</p>}
     {listing?.files.length === 0 && !listError && <p>No files in Dashboard Transfers.</p>}
-    {listing?.files.length > 0 && <ul className="file-list">
+    {listing?.files.length > 0 && <ul className="action-list">
       {listing.files.map(item => <li className="action-row" key={item.name}>
-        <div className="file-details">
+        <div className="action-details">
           <span>{item.name}</span>
           <p className="file-detail">{fileSize(item.size)} · {new Date(item.modified_at).toLocaleString()}</p>
         </div>
@@ -382,6 +382,31 @@ function FileTransfers({ csrf, disabled }) {
           href={disabled ? undefined : `/api/files/download?name=${encodeURIComponent(item.name)}`} download>Download</a>
       </li>)}
     </ul>}
+  </section>;
+}
+
+function OpenApps({ windows, desktopAvailable, disabled, pending, closeWindow }) {
+  const [feedback, setFeedback] = useState(null);
+  return <section className="panel actions wide-panel" aria-labelledby="open-apps-heading">
+    <h2 id="open-apps-heading">Open apps</h2>
+    {!desktopAvailable && <p>Sign in to GNOME on the laptop to see its open apps.</p>}
+    {desktopAvailable && !windows && <p>The GNOME window extension is unavailable. After installing it, sign out of GNOME and back in on the laptop.</p>}
+    {windows?.length === 0 && <p>No app windows are open.</p>}
+    {windows?.length > 0 && <ul className="action-list">
+      {windows.map(item => <li className="action-row" key={item.id}>
+        <div className="action-details">
+          <span>{item.app}</span>
+          {item.title && item.title !== item.app && <p>{item.title}</p>}
+        </div>
+        <button disabled={disabled || !item.can_close || pending[`window-${item.id}`]}
+          aria-label={`Close ${item.title || item.app}`}
+          onClick={() => closeWindow(item.id, setFeedback)}>
+          {pending[`window-${item.id}`] ? 'Closing…' : 'Close'}
+        </button>
+      </li>)}
+    </ul>}
+    {feedback && <p className={feedback.error ? 'error' : undefined}
+      role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
   </section>;
 }
 
@@ -415,17 +440,17 @@ function Dashboard({ csrf, onSignOut }) {
   const [powerError, setPowerError] = useState('');
   const [powerAccepted, setPowerAccepted] = useState(false);
 
-  async function act(id, path, { body, message, onSuccess } = {}) {
+  async function act(id, path, { body, message, onSuccess, report = setFeedback } = {}) {
     setPending(previous => ({ ...previous, [id]: true }));
-    setFeedback(null);
+    report(null);
     if (id === 'power') setPowerError('');
     try {
       const result = await request(path, { method: 'POST', csrf, body });
       onSuccess?.(result);
-      if (message) setFeedback({ message });
+      if (message) report({ message });
     } catch (error) {
       if (id === 'power') setPowerError(error.message);
-      else setFeedback({ message: error.message, error: true });
+      else report({ message: error.message, error: true });
     } finally {
       setPending(previous => ({ ...previous, [id]: false }));
     }
@@ -440,10 +465,6 @@ function Dashboard({ csrf, onSignOut }) {
     <header className="site-header"><div className="header-inner">
       <div className="brand"><span className="brand-icon" aria-hidden="true">⌘</span><span>Laptop Dashboard</span></div>
       <div className="button-row">
-        <button disabled={disabled || !state?.desktop_available || pending.lock}
-          onClick={() => act('lock', '/api/lock', { message: 'Screen lock requested.' })}>
-          {pending.lock ? 'Locking…' : 'Lock screen'}
-        </button>
         <button disabled={pending.logout} onClick={() => act('logout', '/api/logout', { onSuccess: onSignOut })}>Sign out</button>
         <button disabled={disabled || !state?.desktop_available || pending.lock}
           onClick={() => act('lock', '/api/screen/lock', { message: 'Screen lock requested.' })}>
@@ -467,6 +488,10 @@ function Dashboard({ csrf, onSignOut }) {
       </section>
       <Processes processes={state?.processes} />
       {state && <div className="controls">
+        <OpenApps windows={state.windows} desktopAvailable={state.desktop_available} disabled={disabled} pending={pending}
+          closeWindow={(id, report) => act(`window-${id}`, `/api/windows/${id}/close`, {
+            report, message: 'Close requested. If the app asks you to save, respond on the laptop.',
+          })} />
         <Shell disabled={disabled} openShell={(passphrase, signal) =>
           request('/api/shell/ticket', { method: 'POST', csrf, body: { passphrase }, signal })} />
         <section className="panel actions" aria-labelledby="commands-heading">

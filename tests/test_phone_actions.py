@@ -1,4 +1,5 @@
 import errno
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -15,6 +16,10 @@ from rc_dashboard.transfers import TransferStore, UPLOAD_LIMIT
 
 ORIGIN = "https://laptop.test.ts.net"
 PASSWORD = "test dashboard passphrase"
+WINDOW_ID = "f8dd32ee-708a-415b-89dd-79f73813e097"
+WINDOW_CLOSE = f"/api/windows/{WINDOW_ID}/close"
+WINDOW_CALL = ["/usr/bin/busctl", "--user", "--json=short", "--auto-start=no", "call",
+               "org.rcdashboard.Windows", "/org/rcdashboard/Windows", "org.rcdashboard.Windows"]
 
 
 class IdleOperations(Operations):
@@ -37,39 +42,60 @@ class PhoneActionTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         return {"Origin": ORIGIN, "X-CSRF-Token": result.json()["csrf"]}
 
-    def test_lock_requires_authorization_and_uses_gnome_session_bus(self):
-        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
-                patch("rc_dashboard.operations.execute", new=AsyncMock(return_value=(0, ""))) as execute:
-            self.assertEqual(self.client.post("/api/lock").status_code, 401)
-            headers = self.sign_in()
-            wrong_origin = {**headers, "Origin": "https://other.example"}
-            self.assertEqual(self.client.post("/api/lock", headers=wrong_origin).status_code, 403)
-            self.assertEqual(self.client.post("/api/lock", headers={"Origin": ORIGIN}).status_code, 403)
-            self.assertEqual(self.client.post("/api/lock", headers=headers, json={}).status_code, 400)
-            execute.assert_not_awaited()
-
+    def test_previous_lock_url_still_works(self):
+        headers = self.sign_in()
+        with patch.object(self.operations, "lock_screen", new=AsyncMock(return_value=(True, ""))) as lock:
             response = self.client.post("/api/lock", headers=headers)
             self.assertEqual(response.status_code, 202)
             self.assertEqual(response.json(), {"ok": True})
-            execute.assert_awaited_once_with([
-                "/usr/bin/busctl", "--user", "call", "org.gnome.ScreenSaver",
-                "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "Lock",
-            ], timeout=5)
+            lock.assert_awaited_once_with()
 
-    def test_lock_reports_unavailable_desktop_or_failed_request(self):
+    def test_windows_are_in_authenticated_state_and_live_updates(self):
+        self.assertEqual(self.client.get("/api/state").status_code, 401)
+        headers = self.sign_in()
+        reply = {"type": "a(sssb)", "data": [[[WINDOW_ID, "Editor", "Notes 🍵", True]]]}
+        with patch("rc_dashboard.operations.execute", new=AsyncMock(return_value=(0, json.dumps(reply)))) as execute:
+            self.operations.windows = self.client.portal.call(self.operations.list_windows)
+            execute.assert_awaited_once_with([*WINDOW_CALL, "ListWindows"], timeout=3, output_limit=512 * 1024)
+        self.assertIsNone(self.client.get("/api/state").json()["windows"])
+        self.operations.desktop_available = True
+        expected = [{"id": WINDOW_ID, "app": "Editor", "title": "Notes 🍵", "can_close": True}]
+        self.assertEqual(self.client.get("/api/state", headers=headers).json()["windows"], expected)
+        with self.client.websocket_connect("wss://laptop.test.ts.net/ws", headers={"Origin": ORIGIN}) as socket:
+            self.assertEqual(socket.receive_json()["state"]["windows"], expected)
+            self.operations.windows = []
+            self.assertEqual(socket.receive_json()["state"]["windows"], [])
+
+    def test_close_window_requires_authorization_and_sends_a_single_window_id(self):
+        self.assertEqual(self.client.post(WINDOW_CLOSE).status_code, 401)
+        headers = self.sign_in()
+        reply = {"type": "s", "data": ["requested"]}
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock(return_value=(0, json.dumps(reply)))) as execute:
+            wrong_origin = {**headers, "Origin": "https://other.example"}
+            self.assertEqual(self.client.post(WINDOW_CLOSE, headers=wrong_origin).status_code, 403)
+            self.assertEqual(self.client.post(WINDOW_CLOSE, headers={"Origin": ORIGIN}).status_code, 403)
+            self.assertEqual(self.client.post(WINDOW_CLOSE, headers=headers, json={}).status_code, 400)
+            self.assertEqual(self.client.post("/api/windows/-1/close", headers=headers).status_code, 422)
+            execute.assert_not_awaited()
+
+            self.assertEqual(self.client.post(WINDOW_CLOSE, headers=headers).status_code, 202)
+            execute.assert_awaited_once_with([*WINDOW_CALL, "CloseWindow", "s", WINDOW_ID],
+                                            timeout=3, output_limit=512 * 1024)
+
+    def test_close_window_reports_session_and_window_availability(self):
         headers = self.sign_in()
         with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=False)), \
                 patch("rc_dashboard.operations.execute", new=AsyncMock()) as execute:
-            response = self.client.post("/api/lock", headers=headers)
-            self.assertEqual(response.status_code, 409)
-            self.assertEqual(response.json()["detail"], "Sign in to GNOME on the laptop first.")
+            self.assertEqual(self.client.post(WINDOW_CLOSE, headers=headers).status_code, 409)
             execute.assert_not_awaited()
-
         with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
-                patch("rc_dashboard.operations.execute", new=AsyncMock(side_effect=TimeoutError)):
-            response = self.client.post("/api/lock", headers=headers)
-            self.assertEqual(response.status_code, 503)
-            self.assertEqual(response.json()["detail"], "GNOME did not accept the screen lock request.")
+                patch("rc_dashboard.operations.execute", new=AsyncMock()) as execute:
+            for result, status in (("missing", 404), ("blocked", 409)):
+                execute.return_value = 0, json.dumps({"type": "s", "data": [result]})
+                self.assertEqual(self.client.post(WINDOW_CLOSE, headers=headers).status_code, status)
+            execute.side_effect = TimeoutError
+            self.assertEqual(self.client.post(WINDOW_CLOSE, headers=headers).status_code, 503)
 
     def test_files_and_links_require_authorization(self):
         payload = {"url": "https://example.com"}

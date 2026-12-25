@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import signal
@@ -20,6 +21,9 @@ if TYPE_CHECKING:
 LOG = logging.getLogger("rc_dashboard")
 OUTPUT_LIMIT = 32 * 1024
 SYSTEMCTL = "/usr/bin/systemctl"
+WINDOW_SERVICE = "org.rcdashboard.Windows"
+WINDOW_CALL = ("/usr/bin/busctl", "--user", "--json=short", "--auto-start=no", "call",
+               WINDOW_SERVICE, "/org/rcdashboard/Windows", WINDOW_SERVICE)
 TELEMETRY_INTERVAL = 5
 PROCESS_LIMIT = 10
 
@@ -72,8 +76,10 @@ def read_processes(previous):
     return {"by_cpu": by_cpu, "by_ram": by_ram}, current
 
 
-async def execute(argv, *, timeout=10, cwd=None, output=None):
+async def execute(argv, *, timeout=10, cwd=None, output=None, output_limit=None):
     """Drain merged output while retaining only a bounded tail."""
+    if output_limit is None:
+        output_limit = OUTPUT_LIMIT
     process = await asyncio.create_subprocess_exec(
         *argv, cwd=cwd, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
@@ -86,8 +92,8 @@ async def execute(argv, *, timeout=10, cwd=None, output=None):
         nonlocal truncated
         while chunk := await process.stdout.read(4096):
             tail.extend(chunk)
-            if len(tail) > OUTPUT_LIMIT:
-                del tail[:-OUTPUT_LIMIT]
+            if len(tail) > output_limit:
+                del tail[:-output_limit]
                 truncated = True
             if output is not None:
                 output(tail.decode(errors="replace"), truncated)
@@ -132,6 +138,7 @@ class Operations:
         self.runs: dict[str, Run] = {}
         self.tasks: set[asyncio.Task] = set()
         self.desktop_available = False
+        self.windows = None
         self.desktop_launch = asyncio.Lock()
         self.shutdown_lock = asyncio.Lock()
         self.shutdown_accepted = False
@@ -170,7 +177,7 @@ class Operations:
 
     async def poll_host(self):
         while True:
-            await self.check_desktop()
+            self.windows = await self.list_windows() if await self.check_desktop() else None
             await asyncio.sleep(2)
 
     async def check_desktop(self):
@@ -181,19 +188,36 @@ class Operations:
             self.desktop_available = False
         return self.desktop_available
 
-    async def lock_screen(self):
-        if not await self.check_desktop():
-            return False, "Sign in to GNOME on the laptop first.", 409
+    async def _call_window_service(self, signature, *args):
         try:
-            code, _ = await execute([
-                "/usr/bin/busctl", "--user", "call", "org.gnome.ScreenSaver",
-                "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "Lock",
-            ], timeout=5)
-        except (OSError, TimeoutError):
-            code = 1
-        if code == 0:
-            return True, "", 202
-        return False, "GNOME did not accept the screen lock request.", 503
+            code, output = await execute([*WINDOW_CALL, *args], timeout=3, output_limit=512 * 1024)
+            if code == 0:
+                reply = json.loads(output)
+                if reply["type"] == signature:
+                    result, = reply["data"]
+                    return result
+        except (OSError, TimeoutError, ValueError, KeyError, TypeError):
+            return None
+
+    async def list_windows(self):
+        rows = await self._call_window_service("a(sssb)", "ListWindows")
+        if rows is None:
+            return None
+        windows = [{"id": key, "app": app, "title": title, "can_close": can_close}
+                   for key, app, title, can_close in rows]
+        return sorted(windows, key=lambda window: (window["app"].casefold(), window["title"].casefold(), window["id"]))
+
+    async def close_window(self, window_id):
+        if not await self.check_desktop():
+            return 409, "Sign in to GNOME on the laptop first."
+        result = await self._call_window_service("s", "CloseWindow", "s", window_id)
+        if result == "requested":
+            return 202, ""
+        if result == "missing":
+            return 404, "This window is no longer open."
+        if result == "blocked":
+            return 409, "GNOME cannot close this window right now."
+        return 503, "The GNOME window extension is unavailable."
 
     async def launch(self, key):
         desktop_id = self.actions.apps[key].desktop_id
@@ -272,6 +296,7 @@ class Operations:
 
     def live_state(self):
         return {"desktop_available": self.desktop_available,
+                "windows": self.windows if self.desktop_available else None,
                 "battery": self.battery,
                 "processes": self.processes,
                 "runs": [asdict(run) for run in reversed(self.runs.values())]}

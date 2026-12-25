@@ -6,6 +6,7 @@ import time
 from collections import deque
 from contextlib import asynccontextmanager
 from urllib.parse import quote, urlsplit
+from uuid import UUID
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
@@ -262,6 +263,7 @@ def create_app(settings: Settings, operations: Operations | None = None):
             raise HTTPException(409, message)
         return {"ok": True}
 
+    @app.post("/api/lock", status_code=202, dependencies=[Depends(mutation), Depends(empty_body)])
     @app.post("/api/screen/lock", status_code=202, dependencies=[Depends(mutation), Depends(empty_body)])
     async def lock_screen():
         ok, message = await host.lock_screen()
@@ -286,11 +288,11 @@ def create_app(settings: Settings, operations: Operations | None = None):
             raise HTTPException(409, message)
         return {"ok": True}
 
-    @app.post("/api/lock", status_code=202, dependencies=[Depends(mutation), Depends(empty_body)])
-    async def lock_screen():
-        ok, message, status = await host.lock_screen()
-        LOG.info("screen lock result accepted=%s", ok)
-        if not ok:
+    @app.post("/api/windows/{window_id}/close", status_code=202, dependencies=[Depends(mutation), Depends(empty_body)])
+    async def close_window(window_id: UUID):
+        status, message = await host.close_window(str(window_id))
+        LOG.info("window close result status=%s", status)
+        if status != 202:
             raise HTTPException(status, message)
         return {"ok": True}
 

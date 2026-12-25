@@ -84,8 +84,8 @@ label { display: block; color: var(--muted); font-size: .9rem; margin-bottom: .4
 .upload-form { margin-bottom: .85rem; }
 .upload-progress { display: flex; align-items: center; gap: .6rem; margin-top: .6rem; color: var(--muted); font-size: .85rem; }
 .upload-progress progress { flex: 1; min-width: 0; accent-color: var(--mint); }
-.file-list { list-style: none; margin: 0; padding: 0; }
-.file-details { min-width: 0; overflow-wrap: anywhere; }
+.action-list { list-style: none; margin: 0; padding: 0; }
+.action-details { min-width: 0; overflow-wrap: anywhere; }
 .actions .file-detail { font-size: .8rem; }
 .download-link { display: inline-flex; align-items: center; min-height: 44px; border-radius: 8px; padding: .45rem .65rem; color: var(--mint); font-size: .9rem; font-weight: 650; }
 .download-link[aria-disabled] { opacity: .45; }

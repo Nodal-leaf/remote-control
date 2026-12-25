@@ -1,0 +1,7 @@
+{
+  "uuid": "rc-dashboard-windows@rcdashboard.local",
+  "name": "Laptop Dashboard Windows",
+  "description": "List and close application windows through the laptop dashboard.",
+  "shell-version": ["48"],
+  "session-modes": ["user", "unlock-dialog"]
+}

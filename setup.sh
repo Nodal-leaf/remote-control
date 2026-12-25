@@ -204,6 +204,7 @@ install_dashboard() {
     install -d "$app_dir/rc_dashboard" "$app_dir/frontend/dist" "$unit_dir"
     install -m 0644 "$repo_dir"/rc_dashboard/*.py "$app_dir/rc_dashboard/"
     cp -R -- "$repo_dir/frontend/dist/." "$app_dir/frontend/dist/"
+    bash "$repo_dir/deploy/install-window-extension.sh"
     python3 -m venv "$app_dir/.venv"
     "$app_dir/.venv/bin/python" -m pip install -r "$repo_dir/requirements.txt"
     if [[ ! -e "$config_dir/actions.toml" ]]; then

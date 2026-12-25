@@ -4,6 +4,8 @@ Control a Debian laptop from your phone using a private Tailscale HTTPS address.
 
 Tap **Lock screen** at the top of the dashboard while you're signed into GNOME. The laptop shows the usual GNOME lock screen, and you can unlock it locally as usual.
 
+Under **Open apps**, the dashboard shows each open GNOME app window with its title. Tap **Close** beside a window to request the same action as its close button. If the app asks you to save changes, respond on the laptop. After installing the GNOME window extension for the first time, sign out of GNOME and back in once to load it.
+
 The battery card shows the current percentage and whether the laptop is plugged in. Open **Processes** and choose **CPU** or **RAM** to see the top 10 processes by usage. These readings update about every five seconds.
 
 Tap **Open shell** and re-enter your dashboard passphrase. The terminal starts in your home directory with the permissions of your Debian account. Tap **Keyboard** to bring up your phone keyboard or use the terminal's touch keys. Tap **Ctrl**, then press a key to send a control shortcut. **Ctrl** clears after the shortcut, or you can tap it again to cancel. The laptop supports one shell at a time. **Close shell**, signing out, or losing the connection ends the session.
@@ -43,6 +45,7 @@ Use `./setup.sh check` to verify the service and HTTPS endpoint, `./setup.sh rel
    install -d "$app/frontend" "$units"
    cp -R rc_dashboard "$app/"
    cp -R frontend/dist "$app/frontend/"
+   bash deploy/install-window-extension.sh
    python3 -m venv "$app/.venv"
    "$app/.venv/bin/pip" install -r requirements.txt
    test -e "$config/actions.toml" || install -m 0600 deploy/actions.toml "$config/actions.toml"
