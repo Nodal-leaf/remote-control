@@ -1,6 +1,8 @@
 # Debian laptop dashboard
 
-Control a Debian laptop from your phone using a private Tailscale HTTPS address. The dashboard shows live CPU and RAM usage, opens an interactive shell, runs predefined commands, launches GNOME apps on the laptop, and requests power-off.
+Control a Debian laptop from your phone using a private Tailscale HTTPS address. The dashboard shows live CPU and RAM usage, opens an interactive shell, runs predefined commands, launches GNOME apps, locks the screen, and requests power-off.
+
+Tap **Lock screen** at the top of the dashboard while you're signed into GNOME. The laptop shows the usual GNOME lock screen, and you can unlock it locally as usual.
 
 The battery card shows the current percentage and whether the laptop is plugged in. Open **Processes** and choose **CPU** or **RAM** to see the top 10 processes by usage. These readings update about every five seconds.
 

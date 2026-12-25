@@ -37,6 +37,40 @@ class PhoneActionTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         return {"Origin": ORIGIN, "X-CSRF-Token": result.json()["csrf"]}
 
+    def test_lock_requires_authorization_and_uses_gnome_session_bus(self):
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock(return_value=(0, ""))) as execute:
+            self.assertEqual(self.client.post("/api/lock").status_code, 401)
+            headers = self.sign_in()
+            wrong_origin = {**headers, "Origin": "https://other.example"}
+            self.assertEqual(self.client.post("/api/lock", headers=wrong_origin).status_code, 403)
+            self.assertEqual(self.client.post("/api/lock", headers={"Origin": ORIGIN}).status_code, 403)
+            self.assertEqual(self.client.post("/api/lock", headers=headers, json={}).status_code, 400)
+            execute.assert_not_awaited()
+
+            response = self.client.post("/api/lock", headers=headers)
+            self.assertEqual(response.status_code, 202)
+            self.assertEqual(response.json(), {"ok": True})
+            execute.assert_awaited_once_with([
+                "/usr/bin/busctl", "--user", "call", "org.gnome.ScreenSaver",
+                "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "Lock",
+            ], timeout=5)
+
+    def test_lock_reports_unavailable_desktop_or_failed_request(self):
+        headers = self.sign_in()
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=False)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock()) as execute:
+            response = self.client.post("/api/lock", headers=headers)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["detail"], "Sign in to GNOME on the laptop first.")
+            execute.assert_not_awaited()
+
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock(side_effect=TimeoutError)):
+            response = self.client.post("/api/lock", headers=headers)
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json()["detail"], "GNOME did not accept the screen lock request.")
+
     def test_files_and_links_require_authorization(self):
         payload = {"url": "https://example.com"}
         self.assertEqual(self.client.get("/api/files").status_code, 401)

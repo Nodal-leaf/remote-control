@@ -181,6 +181,20 @@ class Operations:
             self.desktop_available = False
         return self.desktop_available
 
+    async def lock_screen(self):
+        if not await self.check_desktop():
+            return False, "Sign in to GNOME on the laptop first.", 409
+        try:
+            code, _ = await execute([
+                "/usr/bin/busctl", "--user", "call", "org.gnome.ScreenSaver",
+                "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "Lock",
+            ], timeout=5)
+        except (OSError, TimeoutError):
+            code = 1
+        if code == 0:
+            return True, "", 202
+        return False, "GNOME did not accept the screen lock request.", 503
+
     async def launch(self, key):
         desktop_id = self.actions.apps[key].desktop_id
         return await self._launch_desktop(["/usr/bin/gtk-launch", desktop_id])

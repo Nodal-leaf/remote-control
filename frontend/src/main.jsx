@@ -440,6 +440,10 @@ function Dashboard({ csrf, onSignOut }) {
     <header className="site-header"><div className="header-inner">
       <div className="brand"><span className="brand-icon" aria-hidden="true">⌘</span><span>Laptop Dashboard</span></div>
       <div className="button-row">
+        <button disabled={disabled || !state?.desktop_available || pending.lock}
+          onClick={() => act('lock', '/api/lock', { message: 'Screen lock requested.' })}>
+          {pending.lock ? 'Locking…' : 'Lock screen'}
+        </button>
         <button disabled={pending.logout} onClick={() => act('logout', '/api/logout', { onSuccess: onSignOut })}>Sign out</button>
         <button disabled={disabled || !state?.desktop_available || pending.lock}
           onClick={() => act('lock', '/api/screen/lock', { message: 'Screen lock requested.' })}>
