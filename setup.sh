@@ -62,7 +62,7 @@ app_command() (
 install_packages() {
     local release_dir=https://pkgs.tailscale.com/stable/debian
     sudo apt-get update
-    sudo apt-get install -y ca-certificates curl python3-venv nodejs npm libgtk-3-bin firefox-esr nautilus
+    sudo apt-get install -y ca-certificates curl python3-venv nodejs npm libgtk-3-bin python3-gi gir1.2-gtk-4.0 firefox-esr nautilus
     if ! command -v tailscale >/dev/null; then
         curl --fail --silent --show-error --location "$release_dir/trixie.noarmor.gpg" \
             --output "$scratch/tailscale.gpg"

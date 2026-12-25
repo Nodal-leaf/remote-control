@@ -118,6 +118,42 @@ class PhoneActionTests(unittest.TestCase):
             self.assertEqual(response.status_code, 409)
             execute.assert_not_called()
 
+    def test_message_requires_authorization_and_valid_text(self):
+        payload = {"text": "hello"}
+        self.assertEqual(self.client.post("/api/messages", json=payload).status_code, 401)
+        headers = self.sign_in()
+        self.assertEqual(self.client.post("/api/messages", headers={"Origin": ORIGIN}, json=payload).status_code, 403)
+        wrong_origin = {**headers, "Origin": "https://other.example"}
+        self.assertEqual(self.client.post("/api/messages", headers=wrong_origin, json=payload).status_code, 403)
+        with patch.object(self.operations, "show_message", new=AsyncMock()) as show:
+            for invalid in ("", " \n", "hi\x00", "a" * 4097):
+                self.assertEqual(self.client.post("/api/messages", headers=headers, json={"text": invalid}).status_code, 422)
+            self.assertEqual(self.client.post("/api/messages", headers=headers, content=b"x" * 65537).status_code, 413)
+            show.assert_not_called()
+
+    def test_message_preserves_text_and_cleans_up_launch_input(self):
+        headers = self.sign_in()
+        text = "  café 🍵\r\n<plain text>\n"
+        input_paths = []
+
+        async def launch(argv, *, timeout):
+            option = next(arg for arg in argv if arg.startswith("--property=StandardInput=file:"))
+            path = Path(option.removeprefix("--property=StandardInput=file:"))
+            self.assertEqual(path.read_bytes(), text.encode("utf-8"))
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(argv[-2], "/usr/bin/python3")
+            self.assertEqual(Path(argv[-1]).name, "message_popup.py")
+            self.assertNotIn(text, argv)
+            input_paths.append(path)
+            return (0 if len(input_paths) == 1 else 1), ""
+
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock(side_effect=launch)):
+            for expected in (202, 409):
+                response = self.client.post("/api/messages", headers=headers, json={"text": text})
+                self.assertEqual(response.status_code, expected)
+                self.assertFalse(input_paths[-1].exists())
+
 
 class TransferCleanupTests(unittest.IsolatedAsyncioTestCase):
     async def test_interrupted_upload_removes_partial_file(self):

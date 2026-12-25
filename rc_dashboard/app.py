@@ -53,6 +53,19 @@ class OpenLink(BaseModel):
         return url
 
 
+class DesktopMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=4096)
+
+    @field_validator("text")
+    @classmethod
+    def displayable_text(cls, value: str) -> str:
+        if not value.strip() or "\x00" in value:
+            raise ValueError("Expected a nonempty text message without null bytes.")
+        return value
+
+
 class Auth:
     def __init__(self, settings):
         self.hash = settings.password_hash
@@ -192,6 +205,10 @@ def create_app(settings: Settings, operations: Operations | None = None):
         return await parse_payload(request, OpenLink, 32_768, "Link request is too large.",
                                    "Enter a complete HTTP or HTTPS URL without credentials.")
 
+    async def parse_message(request: Request):
+        return await parse_payload(request, DesktopMessage, 65_536, "Message request is too large.",
+                                   "Enter a text message of up to 4,096 characters.")
+
     def checked_filename(name: str):
         if not valid_filename(name):
             raise HTTPException(400, "Provide a valid file name without a directory.")
@@ -249,6 +266,14 @@ def create_app(settings: Settings, operations: Operations | None = None):
     async def open_link(body: OpenLink = Depends(parse_link)):
         ok, message = await host.open_link(body.url)
         LOG.info("browser launch result accepted=%s", ok)
+        if not ok:
+            raise HTTPException(409, message)
+        return {"ok": True}
+
+    @app.post("/api/messages", status_code=202, dependencies=[Depends(mutation)])
+    async def show_message(body: DesktopMessage = Depends(parse_message)):
+        ok, message = await host.show_message(body.text)
+        LOG.info("desktop message launch result accepted=%s", ok)
         if not ok:
             raise HTTPException(409, message)
         return {"ok": True}

@@ -239,6 +239,36 @@ function OpenLink({ csrf, disabled }) {
   </form>;
 }
 
+function SendMessage({ csrf, disabled }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState(null);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (disabled || busy || !text.trim()) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await request('/api/messages', { method: 'POST', csrf, body: { text } });
+      setText('');
+      setNotice({ message: 'Message sent to your laptop.' });
+    } catch (error) {
+      setNotice({ message: error.message, error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <form className="message-form" onSubmit={submit}>
+    <label htmlFor="laptop-message">Send a message to the laptop</label>
+    <textarea id="laptop-message" rows={3} maxLength={4096} required
+      disabled={disabled || busy} value={text} onChange={event => setText(event.target.value)} />
+    <button disabled={disabled || busy || !text.trim()}>{busy ? 'Sending…' : 'Send message'}</button>
+    {notice && <p className={notice.error ? 'error' : undefined} role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
+  </form>;
+}
+
 function uploadFile(xhr, file, csrf, updateProgress) {
   return new Promise((resolve, reject) => {
     xhr.upload.onprogress = event => {
@@ -460,6 +490,7 @@ function Dashboard({ csrf, onSignOut }) {
               onClick={() => act(`app-${app.id}`, `/api/apps/${app.id}/launch`, { message: `Launch requested for ${app.label}.` })}>Launch</button>
           </div>)}
           <OpenLink csrf={csrf} disabled={disabled || !state.desktop_available} />
+          <SendMessage csrf={csrf} disabled={disabled || !state.desktop_available} />
         </section>
         <FileTransfers csrf={csrf} disabled={disabled} />
       </div>}

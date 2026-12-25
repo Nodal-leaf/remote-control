@@ -7,6 +7,8 @@ import signal
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -186,17 +188,29 @@ class Operations:
     async def open_link(self, url):
         return await self._launch_desktop(["/usr/bin/firefox-esr", "--new-tab", url])
 
-    async def _launch_desktop(self, argv):
+    async def show_message(self, text):
+        popup = Path(__file__).with_name("message_popup.py").resolve()
+        try:
+            with NamedTemporaryFile(prefix="rc-message-") as message:
+                message.write(text.encode("utf-8"))
+                message.flush()
+                return await self._launch_desktop(["/usr/bin/python3", str(popup)], input_file=message.name)
+        except OSError:
+            return False, "The laptop could not prepare the message."
+
+    async def _launch_desktop(self, argv, *, input_file=None):
         if self.desktop_launch.locked():
             return False, "A desktop launch is already in progress."
         async with self.desktop_launch:
             if not await self.check_desktop():
                 return False, "Sign in to GNOME on the laptop first."
+            options = ["--property=PartOf=graphical-session.target",
+                       "--property=ExitType=cgroup", "--property=Type=exec"]
+            if input_file is not None:
+                options.append(f"--property=StandardInput=file:{input_file}")
             try:
                 code, _ = await execute(["/usr/bin/systemd-run", "--user", "--collect", "--quiet",
-                                         "--property=PartOf=graphical-session.target",
-                                         "--property=ExitType=cgroup", "--property=Type=exec",
-                                         "--", *argv], timeout=10)
+                                         *options, "--", *argv], timeout=10)
             except (OSError, TimeoutError):
                 code = 1
             return (True, "") if code == 0 else (False, "GNOME could not start the requested app.")

@@ -10,6 +10,8 @@ Tap **Open shell** and re-enter your dashboard passphrase. The terminal starts i
 
 Under **Desktop apps**, paste an HTTP or HTTPS URL into **Open a link in Firefox** and tap **Open on laptop**. Firefox ESR opens the link on the laptop while you're signed into GNOME.
 
+Use **Send a message to the laptop** in the same panel to open a popup while you're signed into GNOME. Click **Copy to clipboard** on the laptop to copy the full message, including line breaks.
+
 ## Install on Debian 13
 
 Run these steps on the laptop as the Debian user whose desktop and shell you want to access. Use a local terminal for initial setup. The laptop must be awake and connected to the network for remote access.
@@ -26,7 +28,7 @@ Use `./setup.sh check` to verify the service and HTTPS endpoint, `./setup.sh rel
 
 ### Manual setup
 
-1. Install Python with venv support, Node.js **20.19+** or **22.12+**, npm, and `gtk-launch`. Debian 13 provides these via `sudo apt install python3-venv nodejs npm libgtk-3-bin`. Install Firefox ESR and GNOME Files if you want to use the default app buttons. For dashboard logs, check that `journalctl --user -b -n 5` can read your user journal. If the laptop uses a volatile journal, follow Debian's `journald.conf(5)` instructions for enabling persistent journal storage with per-user journals.
+1. Install Python with venv support, Node.js **20.19+** or **22.12+**, npm, `gtk-launch`, and the GTK 4 bindings for message popups. Debian 13 provides these via `sudo apt install python3-venv nodejs npm libgtk-3-bin python3-gi gir1.2-gtk-4.0`. Install Firefox ESR and GNOME Files if you want to use the default app buttons. For dashboard logs, check that `journalctl --user -b -n 5` can read your user journal. If the laptop uses a volatile journal, follow Debian's `journald.conf(5)` instructions for enabling persistent journal storage with per-user journals.
 2. [Install Tailscale on the laptop](https://tailscale.com/docs/install/linux) and phone and connect them to the same tailnet. Enable HTTPS certificates for the tailnet and restrict access to this laptop on TCP port 443 to your account. If the tailnet already has a broad allow rule, narrow it so it also respects this restriction. [Tailscale grants](https://tailscale.com/docs/features/access-control/grants)
 3. From this repository, build and install:
 

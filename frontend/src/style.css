@@ -17,12 +17,12 @@ h1 { font-size: clamp(1.65rem, 4vw, 2.65rem); letter-spacing: -.055em; line-heig
 h2 { font-size: 1.12rem; letter-spacing: -.025em; }
 h3 { font-size: .95rem; }
 p { color: var(--muted); line-height: 1.55; }
-button, input, select { font: inherit; border-radius: 8px; }
+button, input, select, textarea { font: inherit; border-radius: 8px; }
 button { border: 1px solid #405057; background: #243035; color: inherit; padding: .52rem .83rem; min-height: 44px; cursor: pointer; font-size: .9rem; font-weight: 650; }
 button:hover:not(:disabled) { background: #2e3d43; }
 button:disabled { opacity: .45; cursor: default; }
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, pre:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
-input, select { display: block; width: 100%; padding: .68rem .75rem; background: #11191c; color: inherit; border: 1px solid #405057; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, pre:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
+input, select, textarea { display: block; width: 100%; padding: .68rem .75rem; background: #11191c; color: inherit; border: 1px solid #405057; }
 label { display: block; color: var(--muted); font-size: .9rem; margin-bottom: .45rem; }
 .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; }
 .site-header { border-bottom: 1px solid var(--border); background: #151d20; }
@@ -78,8 +78,9 @@ label { display: block; color: var(--muted); font-size: .9rem; margin-bottom: .4
 .section-heading h2 { margin: 0; }
 .form-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem; }
 .form-row input { min-width: 0; }
-.link-form { border-top: 1px solid var(--border); margin-top: .5rem; padding-top: .9rem; }
-.link-form p, .upload-form p { margin-top: .45rem; }
+.link-form, .message-form { border-top: 1px solid var(--border); margin-top: .5rem; padding-top: .9rem; }
+.link-form p, .message-form p, .upload-form p { margin-top: .45rem; }
+.message-form textarea { margin-bottom: .6rem; resize: vertical; }
 .upload-form { margin-bottom: .85rem; }
 .upload-progress { display: flex; align-items: center; gap: .6rem; margin-top: .6rem; color: var(--muted); font-size: .85rem; }
 .upload-progress progress { flex: 1; min-width: 0; accent-color: var(--mint); }
