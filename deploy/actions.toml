@@ -1,0 +1,17 @@
+[commands.uptime]
+label = "System uptime"
+argv = ["/usr/bin/uptime"]
+cwd = "/"
+
+[commands.disk]
+label = "Root disk space"
+argv = ["/usr/bin/df", "-h", "/"]
+cwd = "/"
+
+[apps.firefox]
+label = "Firefox ESR"
+desktop_id = "firefox-esr.desktop"
+
+[apps.files]
+label = "GNOME Files"
+desktop_id = "org.gnome.Nautilus.desktop"

@@ -1,0 +1,439 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import Shell from './Shell.jsx';
+import './style.css';
+
+async function request(path, { csrf, method = 'GET', body, signal } = {}) {
+  const headers = {};
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, {
+    method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = typeof data.detail === 'string' ? data.detail : `Request failed (${response.status}).`;
+    throw Object.assign(new Error(message), { status: response.status });
+  }
+  return data;
+}
+
+function useDashboard(csrf, onExpired) {
+  const [state, setState] = useState(null);
+  const [connected, setConnected] = useState(false);
+  useEffect(() => {
+    if (!csrf) {
+      setState(null);
+      setConnected(false);
+      return;
+    }
+    let stopped = false;
+    let socket;
+    let retry;
+    let watchdog;
+    let delay = 1000;
+    let lastReading = 0;
+    const controller = new AbortController();
+
+    function schedule() {
+      if (stopped) return;
+      setConnected(false);
+      retry = window.setTimeout(connect, delay);
+      delay = Math.min(10000, delay * 2);
+    }
+
+    async function connect() {
+      try {
+        const snapshot = await request('/api/state', { signal: controller.signal });
+        if (stopped) return;
+        setState(snapshot);
+        const url = new URL('/ws', window.location.href);
+        url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+        socket = new WebSocket(url);
+        lastReading = Date.now();
+        socket.onmessage = ({ data }) => {
+          if (stopped) return;
+          const { state: liveState, sample } = JSON.parse(data);
+          if (sample) {
+            setConnected(true);
+            delay = 1000;
+            lastReading = Date.now();
+          }
+          setState(previous => {
+            const metrics = previous.metrics;
+            const addSample = sample && sample.at > (metrics.at(-1)?.at ?? 0);
+            return { ...previous, ...liveState, metrics: addSample ? [...metrics, sample].slice(-300) : metrics };
+          });
+        };
+        socket.onclose = schedule;
+        socket.onerror = () => socket.close();
+      } catch (error) {
+        if (stopped) return;
+        if (error.status === 401) onExpired();
+        else schedule();
+      }
+    }
+
+    connect();
+    watchdog = window.setInterval(() => {
+      if (socket && socket.readyState <= WebSocket.OPEN && Date.now() - lastReading > 6000) {
+        setConnected(false);
+        socket.close();
+      }
+    }, 1500);
+    return () => {
+      stopped = true;
+      controller.abort();
+      window.clearTimeout(retry);
+      window.clearInterval(watchdog);
+      socket?.close();
+    };
+  }, [csrf, onExpired]);
+  return { state, connected };
+}
+
+function Metric({ label, variant, value, history, detail, id }) {
+  const latest = history.at(-1)?.at;
+  const points = history.map(sample => {
+    const x = Math.max(0, 320 - (latest - sample.at) * 320 / 300000);
+    return `${x},${94 - 0.88 * sample[id]}`;
+  });
+  const area = points.length > 1 ? `${points[0].split(',')[0]},96 ${points.join(' ')} 320,96` : '';
+  return <article className={`panel metric ${variant}`}>
+    <div className="metric-summary">
+      <h3>{label}</h3>
+      <strong>{value === undefined ? '—' : `${Math.round(value)}%`}</strong>
+      <p>{detail}</p>
+    </div>
+    <svg className="chart" viewBox="0 0 320 96" preserveAspectRatio="none" aria-hidden="true">
+      <path className="grid-lines" d="M0 8H320 M0 29H320 M0 51H320 M0 73H320 M0 94H320 M80 8V94 M160 8V94 M240 8V94" />
+      {area && <polygon className="fill" points={area} />}
+      {points.length > 1 && <polyline className="line" points={points.join(' ')} vectorEffect="non-scaling-stroke" />}
+    </svg>
+    <div className="chart-labels"><span>5 min ago</span><span>Latest</span></div>
+  </article>;
+}
+
+function SignIn({ onSignIn, initializing }) {
+  const [secret, setSecret] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const result = await request('/api/login', { method: 'POST', body: { passphrase: secret } });
+      onSignIn(result.csrf);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setSecret('');
+      setBusy(false);
+    }
+  }
+  return <main className="sign-in">
+    <div className="panel sign-in-panel">
+      <span className="brand-icon" aria-hidden="true">⌘</span>
+      <h1>Laptop Dashboard</h1>
+      {initializing ? <p role="status">Checking session…</p> : <form onSubmit={submit}>
+        <label htmlFor="sign-in-password">Dashboard passphrase</label>
+        <input id="sign-in-password" name="password" type="password" autoComplete="current-password" value={secret}
+          onChange={event => setSecret(event.target.value)} maxLength={256} required />
+        {error && <p className="error" role="alert">{error}</p>}
+        <button className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+      </form>}
+    </div>
+  </main>;
+}
+
+const statuses = {
+  running: 'Running', succeeded: 'Completed', failed: 'Failed', timed_out: 'Timed out',
+};
+const gib = bytes => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+
+const formatSize = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+function fileSize(bytes) {
+  if (bytes >= 1_000_000) return `${formatSize.format(bytes / 1_000_000)} MB`;
+  if (bytes >= 1_000) return `${formatSize.format(bytes / 1_000)} KB`;
+  return `${bytes} B`;
+}
+
+function OpenLink({ csrf, disabled }) {
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState(null);
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setNotice(null);
+    try {
+      await request('/api/links/open', { method: 'POST', csrf, body: { url: url.trim() } });
+      setUrl('');
+      setNotice({ message: 'Link sent to Firefox on the laptop.' });
+    } catch (error) {
+      setNotice({ message: error.message, error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <form className="link-form" onSubmit={submit}>
+    <label htmlFor="open-url">Open a link in Firefox</label>
+    <div className="form-row">
+      <input id="open-url" type="url" value={url} onChange={event => setUrl(event.target.value)}
+        placeholder="https://example.com" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+        disabled={disabled || busy} maxLength={4096} required />
+      <button disabled={disabled || busy}>{busy ? 'Opening…' : 'Open on laptop'}</button>
+    </div>
+    {notice && <p className={notice.error ? 'error' : undefined} role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
+  </form>;
+}
+
+function uploadFile(xhr, file, csrf, updateProgress) {
+  return new Promise((resolve, reject) => {
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable && event.total) updateProgress(Math.round(100 * event.loaded / event.total));
+    };
+    xhr.onload = () => {
+      if (xhr.status === 201) resolve(xhr.response);
+      else reject(new Error(xhr.response?.detail ?? `Upload failed (${xhr.status}).`));
+    };
+    xhr.onerror = () => reject(new Error('Connection lost during upload. Try again.'));
+    xhr.onabort = () => reject(new DOMException('Upload cancelled.', 'AbortError'));
+    xhr.open('POST', `/api/files?name=${encodeURIComponent(file.name)}`);
+    xhr.responseType = 'json';
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-CSRF-Token', csrf);
+    xhr.send(file);
+  });
+}
+
+function FileTransfers({ csrf, disabled }) {
+  const [listing, setListing] = useState(null);
+  const [listError, setListError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [file, setFile] = useState(null);
+  const [progress, setProgress] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const activeList = useRef(null);
+  const activeUpload = useRef(null);
+  const picker = useRef(null);
+
+  const refresh = useCallback(async () => {
+    activeList.current?.abort();
+    const controller = new AbortController();
+    activeList.current = controller;
+    setLoading(true);
+    setListError('');
+    try {
+      const next = await request('/api/files', { signal: controller.signal });
+      if (!controller.signal.aborted) setListing(next);
+    } catch (error) {
+      if (!controller.signal.aborted) setListError(error.message);
+    } finally {
+      if (activeList.current === controller) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!disabled) refresh();
+    return () => activeList.current?.abort();
+  }, [disabled, refresh]);
+
+  useEffect(() => () => activeUpload.current?.abort(), []);
+
+  async function send(event) {
+    event.preventDefault();
+    if (!file || activeUpload.current) return;
+    const limit = listing?.limit_bytes;
+    if (limit && file.size > limit) {
+      setNotice({ message: `Files can be up to ${fileSize(limit)}.`, error: true });
+      return;
+    }
+    setNotice(null);
+    setProgress(0);
+    const xhr = new XMLHttpRequest();
+    activeUpload.current = xhr;
+    try {
+      const saved = await uploadFile(xhr, file, csrf, setProgress);
+      if (!picker.current) return;
+      setFile(null);
+      picker.current.value = '';
+      setNotice({ message: `Uploaded ${saved.name}.` });
+      await refresh();
+    } catch (error) {
+      if (error.name !== 'AbortError') setNotice({ message: error.message, error: true });
+    } finally {
+      activeUpload.current = null;
+      setProgress(null);
+    }
+  }
+
+  const uploading = progress !== null;
+  return <section className="panel actions wide-panel" aria-labelledby="files-heading">
+    <div className="section-heading">
+      <h2 id="files-heading">File transfers</h2>
+      <button type="button" disabled={disabled || loading} onClick={refresh}>Refresh</button>
+    </div>
+    <form className="upload-form" onSubmit={send}>
+      <label htmlFor="upload-file">Upload to Dashboard Transfers</label>
+      <div className="form-row">
+        <input id="upload-file" ref={picker} type="file" disabled={disabled || uploading}
+          onChange={event => { setFile(event.target.files[0] ?? null); setNotice(null); }} required />
+        <button disabled={disabled || uploading || !file}>Upload</button>
+      </div>
+      {listing && <p className="file-detail">Up to {fileSize(listing.limit_bytes)} per upload</p>}
+      {uploading && <div className="upload-progress">
+        <progress max={100} value={progress} aria-label="Upload progress" />
+        <span>{progress === 100 ? 'Saving…' : `${progress}%`}</span>
+      </div>}
+      {notice && <p className={notice.error ? 'error' : undefined} role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
+    </form>
+    {listError && <p className="error" role="alert">{listError}</p>}
+    {loading && !listing && <p role="status">Loading files…</p>}
+    {listing?.files.length === 0 && !listError && <p>No files in Dashboard Transfers.</p>}
+    {listing?.files.length > 0 && <ul className="file-list">
+      {listing.files.map(item => <li className="action-row" key={item.name}>
+        <div className="file-details">
+          <span>{item.name}</span>
+          <p className="file-detail">{fileSize(item.size)} · {new Date(item.modified_at).toLocaleString()}</p>
+        </div>
+        <a className="download-link" aria-label={`Download ${item.name}`} aria-disabled={disabled || undefined}
+          href={disabled ? undefined : `/api/files/download?name=${encodeURIComponent(item.name)}`} download>Download</a>
+      </li>)}
+    </ul>}
+  </section>;
+}
+
+function PowerDialog({ onDismiss, onConfirm, busy, error }) {
+  const dialog = useRef(null);
+  const [passphrase, setPassphrase] = useState('');
+  useEffect(() => { dialog.current.showModal(); }, []);
+  return <dialog ref={dialog} className="panel power-dialog" aria-labelledby="power-title"
+    onCancel={event => { event.preventDefault(); if (!busy) onDismiss(); }}>
+    <form onSubmit={event => { event.preventDefault(); onConfirm(passphrase); setPassphrase(''); }}>
+      <h2 id="power-title">Power off the laptop?</h2>
+      <p>Debian will shut down immediately after confirmation.</p>
+      <label htmlFor="confirm-password">Re-enter your passphrase</label>
+      <input id="confirm-password" name="password" type="password" autoComplete="current-password" value={passphrase}
+        onChange={event => setPassphrase(event.target.value)} maxLength={256} required autoFocus />
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="button-row dialog-buttons">
+        <button type="button" onClick={onDismiss} disabled={busy}>Cancel</button>
+        <button className="danger-solid" disabled={busy}>{busy ? 'Requesting…' : 'Power off'}</button>
+      </div>
+    </form>
+  </dialog>;
+}
+
+function Dashboard({ csrf, onSignOut }) {
+  const { state, connected } = useDashboard(csrf, onSignOut);
+  const [pending, setPending] = useState({});
+  const [feedback, setFeedback] = useState(null);
+  const [runId, setRunId] = useState(null);
+  const [powerOpen, setPowerOpen] = useState(false);
+  const [powerError, setPowerError] = useState('');
+  const [powerAccepted, setPowerAccepted] = useState(false);
+
+  async function act(id, path, { body, message, onSuccess } = {}) {
+    setPending(previous => ({ ...previous, [id]: true }));
+    setFeedback(null);
+    if (id === 'power') setPowerError('');
+    try {
+      const result = await request(path, { method: 'POST', csrf, body });
+      onSuccess?.(result);
+      if (message) setFeedback({ message });
+    } catch (error) {
+      if (id === 'power') setPowerError(error.message);
+      else setFeedback({ message: error.message, error: true });
+    } finally {
+      setPending(previous => ({ ...previous, [id]: false }));
+    }
+  }
+
+  const metrics = state?.metrics ?? [];
+  const latest = metrics.at(-1);
+  const run = state?.runs.find(item => item.id === runId) ?? state?.runs[0];
+  const disabled = !connected || powerAccepted;
+  const connection = powerAccepted ? 'Power-off requested' : connected ? 'Live' : state ? 'Reconnecting' : 'Connecting';
+  return <>
+    <header className="site-header"><div className="header-inner">
+      <div className="brand"><span className="brand-icon" aria-hidden="true">⌘</span><span>Laptop Dashboard</span></div>
+      <div className="button-row">
+        <button disabled={pending.logout} onClick={() => act('logout', '/api/logout', { onSuccess: onSignOut })}>Sign out</button>
+        <button className="danger" disabled={disabled} onClick={() => { setPowerError(''); setPowerOpen(true); }}>Power off</button>
+      </div>
+    </div></header>
+    <main className="dashboard">
+      <div className="overview-heading">
+        <div><h1>System overview</h1><p>Debian laptop</p></div>
+        <span className={`connection ${connected && !powerAccepted ? 'online' : ''}`} role="status">{connection}</span>
+      </div>
+      {feedback && <p className={`feedback ${feedback.error ? 'error' : ''}`} role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
+      {!connected && state && !powerAccepted && <p className="feedback" role="status">Showing the last readings. Controls resume when the laptop reconnects.</p>}
+      <section className="metrics" aria-label="Resource usage">
+        <Metric label="CPU usage" id="cpu" variant="mint" value={latest?.cpu} history={metrics} detail="All cores" />
+        <Metric label="RAM usage" id="ram" variant="blue" value={latest?.ram} history={metrics}
+          detail={latest ? `${gib(latest.ram_used)} of ${gib(latest.ram_total)}` : 'Waiting for readings'} />
+      </section>
+      {state && <div className="controls">
+        <Shell disabled={disabled} openShell={(passphrase, signal) =>
+          request('/api/shell/ticket', { method: 'POST', csrf, body: { passphrase }, signal })} />
+        <section className="panel actions" aria-labelledby="commands-heading">
+          <h2 id="commands-heading">Preset commands</h2>
+          {state.catalog.commands.length === 0 && <p>No commands configured.</p>}
+          {state.catalog.commands.map(command => <div className="action-row" key={command.id}>
+            <span>{command.label}</span>
+            <button disabled={disabled || pending[`command-${command.id}`]}
+              onClick={() => act(`command-${command.id}`, `/api/commands/${command.id}/run`, { onSuccess: result => setRunId(result.id) })}>Run</button>
+          </div>)}
+          {run && <div className="output">
+            <label htmlFor="run-select">Command output</label>
+            <select id="run-select" value={run.id} onChange={event => setRunId(event.target.value)}>
+              {state.runs.map(item => <option key={item.id} value={item.id}>
+                {item.label} · {new Date(item.started_at).toLocaleTimeString()}
+              </option>)}
+            </select>
+            <p>{statuses[run.status]}{run.exit_code !== null && ` · Exit ${run.exit_code}`}{run.truncated && ' · Showing output tail'}</p>
+            <pre tabIndex={0}>{run.output || (run.status === 'running' ? 'Waiting for output…' : 'No output')}</pre>
+          </div>}
+        </section>
+        <section className="panel actions" aria-labelledby="apps-heading">
+          <h2 id="apps-heading">Desktop apps</h2>
+          {!state.desktop_available && <p>Sign in to GNOME on the laptop to launch apps.</p>}
+          {state.catalog.apps.length === 0 && <p>No apps configured.</p>}
+          {state.catalog.apps.map(app => <div className="action-row" key={app.id}>
+            <span>{app.label}</span>
+            <button disabled={disabled || !state.desktop_available || pending[`app-${app.id}`]}
+              onClick={() => act(`app-${app.id}`, `/api/apps/${app.id}/launch`, { message: `Launch requested for ${app.label}.` })}>Launch</button>
+          </div>)}
+          <OpenLink csrf={csrf} disabled={disabled || !state.desktop_available} />
+        </section>
+        <FileTransfers csrf={csrf} disabled={disabled} />
+      </div>}
+    </main>
+    {powerOpen && <PowerDialog busy={pending.power} error={powerError} onDismiss={() => setPowerOpen(false)}
+      onConfirm={passphrase => act('power', '/api/poweroff', { body: { passphrase }, onSuccess: () => {
+        setPowerAccepted(true);
+        setPowerOpen(false);
+      } })} />}
+  </>;
+}
+
+function App() {
+  const [session, setSession] = useState(undefined);
+  const signOut = React.useCallback(() => setSession(null), []);
+  useEffect(() => {
+    const controller = new AbortController();
+    request('/api/session', { signal: controller.signal }).then(result => setSession(result.csrf)).catch(error => {
+      if (error.name !== 'AbortError') setSession(null);
+    });
+    return () => controller.abort();
+  }, []);
+  return session ? <Dashboard csrf={session} onSignOut={signOut} />
+    : <SignIn initializing={session === undefined} onSignIn={setSession} />;
+}
+
+createRoot(document.getElementById('root')).render(<App />);

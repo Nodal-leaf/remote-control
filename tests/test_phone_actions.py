@@ -1,0 +1,133 @@
+import errno
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from argon2 import PasswordHasher
+from fastapi.testclient import TestClient
+from starlette.requests import ClientDisconnect
+
+from rc_dashboard.app import create_app
+from rc_dashboard.config import Actions, Settings
+from rc_dashboard.operations import Operations
+from rc_dashboard.transfers import TransferStore, UPLOAD_LIMIT
+
+ORIGIN = "https://laptop.test.ts.net"
+PASSWORD = "test dashboard passphrase"
+
+
+class IdleOperations(Operations):
+    def start(self):
+        pass
+
+
+class PhoneActionTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.transfers = self.root / "Dashboard Transfers"
+        actions = Actions()
+        password_hash = PasswordHasher(time_cost=1, memory_cost=1024).hash(PASSWORD)
+        settings = Settings(ORIGIN, password_hash, actions, self.root, transfer_dir=self.transfers)
+        self.operations = IdleOperations(actions)
+        self.client = self.enterContext(TestClient(create_app(settings, self.operations), base_url=ORIGIN))
+
+    def sign_in(self):
+        result = self.client.post("/api/login", headers={"Origin": ORIGIN}, json={"passphrase": PASSWORD})
+        self.assertEqual(result.status_code, 200)
+        return {"Origin": ORIGIN, "X-CSRF-Token": result.json()["csrf"]}
+
+    def test_files_and_links_require_authorization(self):
+        payload = {"url": "https://example.com"}
+        self.assertEqual(self.client.get("/api/files").status_code, 401)
+        self.assertEqual(self.client.get("/api/files/download?name=test.txt").status_code, 401)
+        self.assertEqual(self.client.post("/api/files?name=test.txt", content=b"test").status_code, 401)
+        self.assertEqual(self.client.post("/api/links/open", json=payload).status_code, 401)
+        headers = self.sign_in()
+        wrong_origin = {**headers, "Origin": "https://other.example"}
+        self.assertEqual(self.client.post("/api/files?name=test.txt", content=b"test", headers=wrong_origin).status_code, 403)
+        self.assertEqual(self.client.post("/api/links/open", headers={"Origin": ORIGIN}, json=payload).status_code, 403)
+
+    def test_upload_download_and_keep_both_names(self):
+        headers = self.sign_in()
+        original_name = "café #1.txt"
+        payloads = [b"\x00\x01first\xff", b"second"]
+        saved_names = []
+        for payload in payloads:
+            response = self.client.post("/api/files", params={"name": original_name}, headers=headers, content=payload)
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(response.json()["size"], len(payload))
+            saved_names.append(response.json()["name"])
+        self.assertEqual(saved_names, [original_name, "café #1 (2).txt"])
+        (self.transfers / "from laptop.txt").write_bytes(b"local")
+        state = self.client.get("/api/files").json()
+        self.assertEqual(state["limit_bytes"], UPLOAD_LIMIT)
+        self.assertCountEqual([file["name"] for file in state["files"]], [*saved_names, "from laptop.txt"])
+        for name, payload in zip(saved_names, payloads):
+            response = self.client.get("/api/files/download", params={"name": name})
+            self.assertEqual(response.content, payload)
+            self.assertEqual(response.headers["content-type"], "application/octet-stream")
+            self.assertTrue(response.headers["content-disposition"].startswith("attachment; filename*=UTF-8''"))
+
+    def test_files_are_confined_to_transfer_folder(self):
+        headers = self.sign_in()
+        secret = self.root / "outside.txt"
+        secret.write_text("outside")
+        self.transfers.mkdir()
+        (self.transfers / "link.txt").symlink_to(secret)
+        (self.transfers / "subfolder").mkdir()
+        self.assertEqual(self.client.get("/api/files").json()["files"], [])
+        for name in ("../outside.txt", "/outside.txt", "folder\\outside.txt", ".rc-upload-private"):
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get("/api/files/download", params={"name": name}).status_code, 400)
+                self.assertEqual(self.client.post("/api/files", params={"name": name}, headers=headers, content=b"x").status_code, 400)
+        self.assertEqual(self.client.get("/api/files/download?name=link.txt").status_code, 404)
+        self.assertEqual(self.client.get("/api/files/download?name=subfolder").status_code, 404)
+        self.assertEqual(secret.read_text(), "outside")
+
+    def test_upload_limit_and_disk_error(self):
+        headers = self.sign_in()
+        response = self.client.post("/api/files?name=large.bin", content=b"",
+                                    headers={**headers, "Content-Length": str(UPLOAD_LIMIT + 1)})
+        self.assertEqual(response.status_code, 413)
+        with patch("rc_dashboard.transfers.UPLOAD_LIMIT", 4):
+            response = self.client.post("/api/files?name=large.bin", content=iter([b"123", b"45"]), headers=headers)
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(list(self.transfers.iterdir()), [])
+        with patch.object(TransferStore, "upload", side_effect=OSError(errno.ENOSPC, "disk full")):
+            response = self.client.post("/api/files?name=full.bin", content=b"test", headers=headers)
+        self.assertEqual(response.status_code, 507)
+
+    def test_links_validate_scheme_and_use_one_argument(self):
+        headers = self.sign_in()
+        url = "https://example.com/a%20b?q=one&next=two#section"
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock(return_value=(0, ""))) as execute:
+            for invalid in ("file:///etc/passwd", "javascript:alert(1)", "example.com", "http://",
+                            "https://user:secret@example.com", "https://example.com\n", "https://example.com:bad"):
+                response = self.client.post("/api/links/open", headers=headers, json={"url": invalid})
+                self.assertEqual(response.status_code, 422, invalid)
+            execute.assert_not_called()
+            response = self.client.post("/api/links/open", headers=headers, json={"url": url})
+            self.assertEqual(response.status_code, 202)
+        args = execute.await_args.args[0]
+        self.assertEqual(args[-3:], ["/usr/bin/firefox-esr", "--new-tab", url])
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=False)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock()) as execute:
+            response = self.client.post("/api/links/open", headers=headers, json={"url": url})
+            self.assertEqual(response.status_code, 409)
+            execute.assert_not_called()
+
+
+class TransferCleanupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_interrupted_upload_removes_partial_file(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        store = TransferStore(root)
+
+        async def disconnected():
+            yield b"some bytes"
+            raise ClientDisconnect
+
+        with self.assertRaises(ClientDisconnect):
+            await store.upload("interrupted.txt", disconnected())
+        self.assertEqual(list(root.iterdir()), [])

@@ -1,0 +1,15 @@
+[Unit]
+Description=Debian laptop dashboard
+
+[Service]
+Type=exec
+WorkingDirectory=%h/.local/share/rc-dashboard
+ExecStart=%h/.local/share/rc-dashboard/.venv/bin/python -m rc_dashboard serve
+Environment=PYTHONUNBUFFERED=1
+UMask=0077
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=12
+
+[Install]
+WantedBy=default.target
