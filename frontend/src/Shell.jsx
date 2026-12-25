@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -6,18 +6,36 @@ import '@xterm/xterm/css/xterm.css';
 const FRAME_LIMIT = 4096;
 const INPUT_BUFFER_LIMIT = 128 * 1024;
 const keys = [
-  ['Esc', 'Escape', '\x1b'], ['Tab', 'Tab', '\t'], ['Ctrl+C', 'Control C', '\x03'],
+  ['Esc', 'Escape', '\x1b'], ['Tab', 'Tab', '\t'],
   ['↑', 'Up arrow', 'A'], ['↓', 'Down arrow', 'B'], ['←', 'Left arrow', 'D'], ['→', 'Right arrow', 'C'],
   ['Enter', 'Enter', '\r'],
 ];
+
+function controlInput(data) {
+  const cursorKey = /^\x1b(?:\[|O)([A-DFH])$/.exec(data);
+  if (cursorKey) return `\x1b[1;5${cursorKey[1]}`;
+  if (data.length !== 1) return null;
+  // ASCII @ through _ and lowercase letters map to control bytes via their low five bits.
+  if (/^[@-_a-z]$/.test(data)) return String.fromCharCode(data.charCodeAt(0) & 0x1f);
+  if (data === ' ') return '\x00';
+  if (data === '?') return '\x7f';
+  if (data === '\x7f') return '\b';
+  return data;
+}
 
 function ShellSession({ ticket, onClose }) {
   const dialog = useRef(null);
   const screen = useRef(null);
   const terminal = useRef(null);
+  const controlArmed = useRef(false);
+  const [controlPressed, setControlPressed] = useState(false);
   const [ready, setReady] = useState(false);
   const [status, setStatus] = useState('Connecting…');
   const [inputError, setInputError] = useState('');
+  const setControl = useCallback(armed => {
+    controlArmed.current = armed;
+    setControlPressed(armed);
+  }, []);
 
   useEffect(() => {
     const panel = dialog.current;
@@ -68,7 +86,9 @@ function ShellSession({ ticket, onClose }) {
     term.onResize(sendSize);
     term.onData(data => {
       if (!active || socket.readyState !== WebSocket.OPEN) return;
-      const bytes = encoder.encode(data);
+      const modifiedInput = controlArmed.current ? controlInput(data) : null;
+      if (modifiedInput !== null) setControl(false);
+      const bytes = encoder.encode(modifiedInput ?? data);
       if (socket.bufferedAmount + bytes.byteLength > INPUT_BUFFER_LIMIT) {
         setInputError('Input is too large or the connection is busy. Try a smaller paste.');
         return;
@@ -102,6 +122,7 @@ function ShellSession({ ticket, onClose }) {
     socket.onclose = event => {
       active = false;
       term.options.disableStdin = true;
+      setControl(false);
       setReady(false);
       if (!exited) setStatus(event.reason || 'Shell disconnected. Close it to open a new session.');
     };
@@ -118,7 +139,7 @@ function ShellSession({ ticket, onClose }) {
       term.dispose();
       panel.close();
     };
-  }, [ticket]);
+  }, [ticket, setControl]);
 
   function sendKey(key) {
     const term = terminal.current;
@@ -130,9 +151,13 @@ function ShellSession({ ticket, onClose }) {
   async function paste() {
     const term = terminal.current;
     if (!term) return;
+    setControl(false);
     try {
       const text = await navigator.clipboard.readText();
-      if (terminal.current === term && !term.options.disableStdin) term.paste(text);
+      if (terminal.current === term && !term.options.disableStdin) {
+        setControl(false);
+        term.paste(text);
+      }
     } catch {
       setInputError('Clipboard access was unavailable. Use Paste from your keyboard.');
     }
@@ -146,12 +171,17 @@ function ShellSession({ ticket, onClose }) {
     </div>
     <div className="shell-tools" aria-label="Terminal controls">
       <button type="button" disabled={!ready} onClick={() => terminal.current?.focus()}>Keyboard</button>
+      <button type="button" disabled={!ready} aria-pressed={controlPressed}
+        onPointerDown={event => event.preventDefault()} onClick={() => {
+          setControl(!controlArmed.current);
+          terminal.current?.focus();
+        }}>Ctrl</button>
       <button type="button" disabled={!ready} onClick={paste}>Paste</button>
       {keys.map(([label, name, key]) => <button key={name} type="button" disabled={!ready} aria-label={name}
         onPointerDown={event => event.preventDefault()} onClick={() => sendKey(key)}>{label}</button>)}
     </div>
     {inputError && <p className="error" role="alert">{inputError}</p>}
-    <div ref={screen} className="shell-screen" aria-label="Laptop terminal" />
+    <div ref={screen} className="shell-screen" aria-label="Laptop terminal" onPasteCapture={() => setControl(false)} />
   </dialog>;
 }
 
