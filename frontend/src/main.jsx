@@ -289,6 +289,7 @@ function uploadFile(xhr, file, csrf, updateProgress) {
 }
 
 function FileTransfers({ csrf, disabled }) {
+  const [showSharedFiles, setShowSharedFiles] = useState(false);
   const [listing, setListing] = useState(null);
   const [listError, setListError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -353,7 +354,10 @@ function FileTransfers({ csrf, disabled }) {
   return <section className="panel actions wide-panel" aria-labelledby="files-heading">
     <div className="section-heading">
       <h2 id="files-heading">File transfers</h2>
-      <button type="button" disabled={disabled || loading} onClick={refresh}>Refresh</button>
+      <button type="button" aria-expanded={showSharedFiles} aria-controls="shared-files" onClick={() => {
+        setShowSharedFiles(!showSharedFiles);
+        if (!showSharedFiles && !disabled && !loading) refresh();
+      }}>{showSharedFiles ? 'Hide shared files' : 'Show shared files'}</button>
     </div>
     <form className="upload-form" onSubmit={send}>
       <label htmlFor="upload-file">Upload to Dashboard Transfers</label>
@@ -369,19 +373,25 @@ function FileTransfers({ csrf, disabled }) {
       </div>}
       {notice && <p className={notice.error ? 'error' : undefined} role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
     </form>
-    {listError && <p className="error" role="alert">{listError}</p>}
-    {loading && !listing && <p role="status">Loading files…</p>}
-    {listing?.files.length === 0 && !listError && <p>No files in Dashboard Transfers.</p>}
-    {listing?.files.length > 0 && <ul className="action-list">
-      {listing.files.map(item => <li className="action-row" key={item.name}>
-        <div className="action-details">
-          <span>{item.name}</span>
-          <p className="file-detail">{fileSize(item.size)} · {new Date(item.modified_at).toLocaleString()}</p>
-        </div>
-        <a className="download-link" aria-label={`Download ${item.name}`} aria-disabled={disabled || undefined}
-          href={disabled ? undefined : `/api/files/download?name=${encodeURIComponent(item.name)}`} download>Download</a>
-      </li>)}
-    </ul>}
+    <div id="shared-files" hidden={!showSharedFiles}>
+      <div className="section-heading">
+        <h3>Shared files</h3>
+        <button type="button" disabled={disabled || loading} onClick={refresh}>Refresh</button>
+      </div>
+      {listError && <p className="error" role="alert">{listError}</p>}
+      {loading && !listing && <p role="status">Loading files…</p>}
+      {listing?.files.length === 0 && !listError && <p>No files in Dashboard Transfers.</p>}
+      {listing?.files.length > 0 && <ul className="action-list">
+        {listing.files.map(item => <li className="action-row" key={item.name}>
+          <div className="action-details">
+            <span>{item.name}</span>
+            <p className="file-detail">{fileSize(item.size)} · {new Date(item.modified_at).toLocaleString()}</p>
+          </div>
+          <a className="download-link" aria-label={`Download ${item.name}`} aria-disabled={disabled || undefined}
+            href={disabled ? undefined : `/api/files/download?name=${encodeURIComponent(item.name)}`} download>Download</a>
+        </li>)}
+      </ul>}
+    </div>
   </section>;
 }
 

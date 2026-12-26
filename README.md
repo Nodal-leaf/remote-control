@@ -10,7 +10,7 @@ The battery card shows the current percentage and whether the laptop is plugged 
 
 Tap **Open shell** and re-enter your dashboard passphrase. The terminal starts in your home directory with the permissions of your Debian account. Tap **Keyboard** to bring up your phone keyboard or use the terminal's touch keys. Tap **Ctrl**, then press a key to send a control shortcut. **Ctrl** clears after the shortcut, or you can tap it again to cancel. The laptop supports one shell at a time. **Close shell**, signing out, or losing the connection ends the session.
 
-**File transfers** lets you upload up to 100 MB per file and download files from the `Dashboard Transfers` folder inside your laptop's Downloads folder. Copy a file into that folder on Debian and tap **Refresh** on the phone to download it. Uploading a file with the same name keeps both copies.
+**File transfers** lets you upload up to 100 MB per file. Tap **Show shared files** to see and download files in the `Dashboard Transfers` folder inside your laptop's Downloads folder. If you copy a file into that folder with the list already open, tap **Refresh** to see it. Uploading a file with the same name keeps both copies.
 
 Under **Desktop apps**, paste an HTTP or HTTPS URL into **Open a link in Firefox** and tap **Open on laptop**. Firefox ESR opens the link on the laptop while you're signed into GNOME.
 
