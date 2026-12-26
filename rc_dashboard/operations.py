@@ -159,6 +159,10 @@ class Operations:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
+    @property
+    def uptime_seconds(self):
+        return int(time.clock_gettime(time.CLOCK_BOOTTIME))
+
     async def sample_metrics(self):
         psutil.cpu_percent()
         while True:

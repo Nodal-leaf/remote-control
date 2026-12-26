@@ -62,7 +62,7 @@ function useDashboard(csrf, onExpired, isPhone) {
         lastReading = Date.now();
         socket.onmessage = ({ data }) => {
           if (stopped) return;
-          const { state: liveState, sample, phone_messages: phoneMessages } = JSON.parse(data);
+          const { state: liveState, sample, uptime_seconds: uptimeSeconds, phone_messages: phoneMessages } = JSON.parse(data);
           if (phoneMessages?.length) setIncoming(previous => [...previous, ...phoneMessages].slice(0, 20));
           if (sample) {
             setConnected(true);
@@ -72,7 +72,11 @@ function useDashboard(csrf, onExpired, isPhone) {
           setState(previous => {
             const metrics = previous.metrics;
             const addSample = sample && sample.at > (metrics.at(-1)?.at ?? 0);
-            return { ...previous, ...liveState, metrics: addSample ? [...metrics, sample].slice(-300) : metrics };
+            return {
+              ...previous, ...liveState,
+              uptime_seconds: uptimeSeconds ?? previous.uptime_seconds,
+              metrics: addSample ? [...metrics, sample].slice(-300) : metrics,
+            };
           });
         };
         socket.onclose = schedule;
@@ -138,6 +142,18 @@ function Battery({ battery }) {
       <p>{status}</p>
     </div>
   </article>;
+}
+
+function Uptime({ seconds }) {
+  if (seconds == null) return <span className="uptime">Uptime —</span>;
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor(seconds / 3600) % 24;
+  const minutes = Math.floor(seconds / 60) % 60;
+  const clock = [hours, minutes, seconds % 60].map(part => String(part).padStart(2, '0')).join(':');
+
+  return <span className="uptime">
+    Uptime <time dateTime={`PT${seconds}S`}>{days > 0 && `${days}d `}{clock}</time>
+  </span>;
 }
 
 function SignIn({ onSignIn, initializing }) {
@@ -534,7 +550,10 @@ function Dashboard({ csrf, onSignOut }) {
     <main className="dashboard">
       <div className="overview-heading">
         <div><h1>System overview</h1><p>Debian laptop</p></div>
-        <span className={`connection ${connected && !powerAccepted ? 'online' : ''}`} role="status">{connection}</span>
+        <div className="overview-status">
+          <Uptime seconds={state?.uptime_seconds} />
+          <span className={`connection ${connected && !powerAccepted ? 'online' : ''}`} role="status">{connection}</span>
+        </div>
       </div>
       {feedback && <p className={`feedback ${feedback.error ? 'error' : ''}`} role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
       {!connected && state && !powerAccepted && <p className="feedback" role="status">Showing the last readings. Controls resume when the laptop reconnects.</p>}

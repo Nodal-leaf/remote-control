@@ -249,7 +249,8 @@ def create_app(settings: Settings, operations: Operations | None = None):
         catalog = {group: [{"id": key, "label": value.label} for key, value in entries.items()]
                    for group, entries in (("commands", settings.actions.commands),
                                           ("apps", settings.actions.apps))}
-        return {"catalog": catalog, "metrics": list(host.metrics), **host.live_state()}
+        return {"catalog": catalog, "metrics": list(host.metrics),
+                "uptime_seconds": host.uptime_seconds, **host.live_state()}
 
     @app.post("/api/commands/{key}/run", status_code=202, dependencies=[Depends(mutation), Depends(empty_body)])
     async def run(key: str):
@@ -457,6 +458,7 @@ def create_app(settings: Settings, operations: Operations | None = None):
                     event["state"] = sent_state = state
                 if sample is not None and sample != sent_sample:
                     event["sample"] = sent_sample = sample
+                    event["uptime_seconds"] = host.uptime_seconds
                 if pending_messages:
                     event["phone_messages"] = list(pending_messages)
                     pending_messages.clear()
