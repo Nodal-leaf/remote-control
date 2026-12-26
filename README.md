@@ -14,7 +14,7 @@ Tap **Open shell** and re-enter your dashboard passphrase. The terminal starts i
 
 Under **Desktop apps**, paste an HTTP or HTTPS URL into **Open a link in Firefox** and tap **Open on laptop**. Firefox ESR opens the link on the laptop while you're signed into GNOME.
 
-Use **Send a message to the laptop** in the same panel to open a popup while you're signed into GNOME. Click **Copy to clipboard** on the laptop to copy the full message, including line breaks.
+Under **Messages**, enter text and tap **Send message**. From the phone, the message opens in a GNOME popup on the laptop. From the laptop, it opens in a popup in the phone's dashboard while the page is connected. Both popups let you copy the full message or dismiss it.
 
 ## Install on Debian 13
 

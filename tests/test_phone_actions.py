@@ -20,6 +20,7 @@ WINDOW_ID = "f8dd32ee-708a-415b-89dd-79f73813e097"
 WINDOW_CLOSE = f"/api/windows/{WINDOW_ID}/close"
 WINDOW_CALL = ["/usr/bin/busctl", "--user", "--json=short", "--auto-start=no", "call",
                "org.rcdashboard.Windows", "/org/rcdashboard/Windows", "org.rcdashboard.Windows"]
+PHONE_MESSAGES = "/api/messages/phone"
 
 
 class IdleOperations(Operations):
@@ -190,6 +191,47 @@ class PhoneActionTests(unittest.TestCase):
                 self.assertEqual(self.client.post("/api/messages", headers=headers, json={"text": invalid}).status_code, 422)
             self.assertEqual(self.client.post("/api/messages", headers=headers, content=b"x" * 65537).status_code, 413)
             show.assert_not_called()
+
+    def test_phone_message_requires_authorization_and_valid_text(self):
+        payload = {"text": "hello"}
+        self.assertEqual(self.client.post(PHONE_MESSAGES, json=payload).status_code, 401)
+        self.assertEqual(self.client.get("/api/state").status_code, 401)
+        headers = self.sign_in()
+        self.assertEqual(self.client.post(PHONE_MESSAGES, headers={"Origin": ORIGIN}, json=payload).status_code, 403)
+        wrong_origin = {**headers, "Origin": "https://other.example"}
+        self.assertEqual(self.client.post(PHONE_MESSAGES, headers=wrong_origin, json=payload).status_code, 403)
+        self.assertEqual(self.client.post(PHONE_MESSAGES, headers=headers, json={"text": " \n"}).status_code, 422)
+        self.assertEqual(self.client.post(PHONE_MESSAGES, headers=headers, content=b"x" * 65537).status_code, 413)
+        self.assertNotIn("phone_messages", self.client.get("/api/state").json())
+
+    def test_phone_message_reaches_the_phone_socket_and_is_not_replayed(self):
+        self.sign_in()
+        text = "  café 🍵\r\n<plain text>\n"
+        phone_url = "wss://laptop.test.ts.net/ws?device=phone"
+        with self.client.websocket_connect(phone_url, headers={"Origin": ORIGIN}) as phone:
+            self.assertNotIn("phone_messages", phone.receive_json())
+
+            # A second sign-in simulates the laptop while the phone session stays open.
+            self.client.cookies.clear()
+            headers = self.sign_in()
+            with self.client.websocket_connect("wss://laptop.test.ts.net/ws", headers={"Origin": ORIGIN}) as laptop:
+                self.assertNotIn("phone_messages", laptop.receive_json())
+                response = self.client.post(PHONE_MESSAGES, headers=headers, json={"text": text})
+                self.assertEqual(response.status_code, 201)
+                self.assertEqual(phone.receive_json()["phone_messages"], [{"id": response.json()["id"], "text": text}])
+                self.operations.metrics.append({"at": 1, "cpu": 12.0})
+                self.assertNotIn("phone_messages", laptop.receive_json())
+
+        self.assertNotIn("phone_messages", self.client.get("/api/state").json())
+        self.assertEqual(self.client.post(PHONE_MESSAGES, headers=headers, json={"text": text}).status_code, 409)
+        with self.client.websocket_connect(phone_url, headers={"Origin": ORIGIN}) as reconnected:
+            self.assertNotIn("phone_messages", reconnected.receive_json())
+
+    def test_phone_message_requires_a_connected_phone(self):
+        headers = self.sign_in()
+        response = self.client.post(PHONE_MESSAGES, headers=headers, json={"text": "hello"})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"], "Open the dashboard on your phone to receive the message.")
 
     def test_message_preserves_text_and_cleans_up_launch_input(self):
         headers = self.sign_in()

@@ -18,9 +18,17 @@ async function request(path, { csrf, method = 'GET', body, signal } = {}) {
   return data;
 }
 
-function useDashboard(csrf, onExpired) {
+function isPhoneBrowser() {
+  const agent = navigator.userAgent;
+  return navigator.userAgentData?.mobile === true || /Android|iPhone|iPad|iPod/i.test(agent) ||
+    (/Macintosh/i.test(agent) && navigator.maxTouchPoints > 1) ||
+    (Math.min(screen.width, screen.height) <= 600 && window.matchMedia('(pointer: coarse)').matches);
+}
+
+function useDashboard(csrf, onExpired, isPhone) {
   const [state, setState] = useState(null);
   const [connected, setConnected] = useState(false);
+  const [incoming, setIncoming] = useState([]);
   useEffect(() => {
     if (!csrf) {
       setState(null);
@@ -49,11 +57,13 @@ function useDashboard(csrf, onExpired) {
         setState(snapshot);
         const url = new URL('/ws', window.location.href);
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+        if (isPhone) url.searchParams.set('device', 'phone');
         socket = new WebSocket(url);
         lastReading = Date.now();
         socket.onmessage = ({ data }) => {
           if (stopped) return;
-          const { state: liveState, sample } = JSON.parse(data);
+          const { state: liveState, sample, phone_messages: phoneMessages } = JSON.parse(data);
+          if (phoneMessages?.length) setIncoming(previous => [...previous, ...phoneMessages].slice(0, 20));
           if (sample) {
             setConnected(true);
             delay = 1000;
@@ -88,8 +98,8 @@ function useDashboard(csrf, onExpired) {
       window.clearInterval(watchdog);
       socket?.close();
     };
-  }, [csrf, onExpired]);
-  return { state, connected };
+  }, [csrf, onExpired, isPhone]);
+  return { state, connected, message: incoming[0], dismissMessage: () => setIncoming(previous => previous.slice(1)) };
 }
 
 function Metric({ label, variant, value, history, detail, id }) {
@@ -239,20 +249,21 @@ function OpenLink({ csrf, disabled }) {
   </form>;
 }
 
-function SendMessage({ csrf, disabled }) {
+function MessageComposer({ csrf, disabled, desktopAvailable, isPhone }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
+  const unavailable = disabled || (isPhone && !desktopAvailable);
 
   async function submit(event) {
     event.preventDefault();
-    if (disabled || busy || !text.trim()) return;
+    if (unavailable || busy || !text.trim()) return;
     setBusy(true);
     setNotice(null);
     try {
-      await request('/api/messages', { method: 'POST', csrf, body: { text } });
+      await request(isPhone ? '/api/messages' : '/api/messages/phone', { method: 'POST', csrf, body: { text } });
       setText('');
-      setNotice({ message: 'Message sent to your laptop.' });
+      setNotice({ message: 'Message sent.' });
     } catch (error) {
       setNotice({ message: error.message, error: true });
     } finally {
@@ -260,13 +271,43 @@ function SendMessage({ csrf, disabled }) {
     }
   }
 
-  return <form className="message-form" onSubmit={submit}>
-    <label htmlFor="laptop-message">Send a message to the laptop</label>
-    <textarea id="laptop-message" rows={3} maxLength={4096} required
-      disabled={disabled || busy} value={text} onChange={event => setText(event.target.value)} />
-    <button disabled={disabled || busy || !text.trim()}>{busy ? 'Sending…' : 'Send message'}</button>
+  return <section className="panel actions wide-panel" aria-labelledby="messages-heading">
+    <h2 id="messages-heading">Messages</h2>
+    <form className="message-form" onSubmit={submit}>
+      <label htmlFor="message-text">Your message</label>
+      <textarea id="message-text" rows={3} maxLength={4096} required
+        disabled={unavailable || busy} value={text} onChange={event => { setText(event.target.value); setNotice(null); }} />
+      <button disabled={unavailable || busy || !text.trim()}>{busy ? 'Sending…' : 'Send message'}</button>
+      {isPhone && !desktopAvailable && <p>Sign in to GNOME on the laptop to receive a popup.</p>}
+      {notice && <p className={notice.error ? 'error' : undefined} role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
+    </form>
+  </section>;
+}
+
+function MessagePopup({ message, onDismiss }) {
+  const dialog = useRef(null);
+  const [notice, setNotice] = useState(null);
+  useEffect(() => { dialog.current.showModal(); }, []);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(message.text);
+      setNotice({ message: 'Copied to clipboard.' });
+    } catch {
+      setNotice({ message: 'Select the message text to copy it manually.', error: true });
+    }
+  }
+
+  return <dialog ref={dialog} className="panel message-popup" aria-labelledby="message-popup-title"
+    onCancel={event => { event.preventDefault(); onDismiss(); }}>
+    <h2 id="message-popup-title">Message from your laptop</h2>
+    <p className="message-text" tabIndex={0}>{message.text}</p>
     {notice && <p className={notice.error ? 'error' : undefined} role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
-  </form>;
+    <div className="button-row dialog-buttons">
+      <button type="button" onClick={onDismiss}>Dismiss</button>
+      <button type="button" onClick={copy}>Copy</button>
+    </div>
+  </dialog>;
 }
 
 function uploadFile(xhr, file, csrf, updateProgress) {
@@ -442,7 +483,8 @@ function PowerDialog({ onDismiss, onConfirm, busy, error }) {
 }
 
 function Dashboard({ csrf, onSignOut }) {
-  const { state, connected } = useDashboard(csrf, onSignOut);
+  const [isPhone] = useState(isPhoneBrowser);
+  const { state, connected, message, dismissMessage } = useDashboard(csrf, onSignOut, isPhone);
   const [pending, setPending] = useState({});
   const [feedback, setFeedback] = useState(null);
   const [runId, setRunId] = useState(null);
@@ -498,6 +540,7 @@ function Dashboard({ csrf, onSignOut }) {
       </section>
       <Processes processes={state?.processes} />
       {state && <div className="controls">
+        <MessageComposer csrf={csrf} disabled={disabled} desktopAvailable={state.desktop_available} isPhone={isPhone} />
         <OpenApps windows={state.windows} desktopAvailable={state.desktop_available} disabled={disabled} pending={pending}
           closeWindow={(id, report) => act(`window-${id}`, `/api/windows/${id}/close`, {
             report, message: 'Close requested. If the app asks you to save, respond on the laptop.',
@@ -533,11 +576,11 @@ function Dashboard({ csrf, onSignOut }) {
               onClick={() => act(`app-${app.id}`, `/api/apps/${app.id}/launch`, { message: `Launch requested for ${app.label}.` })}>Launch</button>
           </div>)}
           <OpenLink csrf={csrf} disabled={disabled || !state.desktop_available} />
-          <SendMessage csrf={csrf} disabled={disabled || !state.desktop_available} />
         </section>
         <FileTransfers csrf={csrf} disabled={disabled} />
       </div>}
     </main>
+    {message && <MessagePopup key={message.id} message={message} onDismiss={dismissMessage} />}
     {powerOpen && <PowerDialog busy={pending.power} error={powerError} onDismiss={() => setPowerOpen(false)}
       onConfirm={passphrase => act('power', '/api/poweroff', { body: { passphrase }, onSuccess: () => {
         setPowerAccepted(true);

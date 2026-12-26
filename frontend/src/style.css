@@ -112,14 +112,16 @@ pre { margin: .5rem 0 0; background: #10181a; border: 1px solid var(--border); c
 .feedback { padding: .7rem .9rem; margin-bottom: 1rem; background: #202b30; border-radius: 8px; }
 .error { color: var(--danger); }
 .sign-in { padding: 1rem; min-height: 100svh; display: grid; place-items: center; }
-.sign-in-panel, .power-dialog { width: min(100%, 410px); padding: 1.6rem; }
+.sign-in-panel, .power-dialog, .message-popup { width: min(100%, 410px); padding: 1.6rem; }
 .sign-in h1 { margin: .7rem 0 1.4rem; font-size: 1.9rem; }
 .sign-in .primary { width: 100%; margin-top: 1rem; color: #13261f; background: var(--mint); border-color: var(--mint); }
 .sign-in .primary:hover:not(:disabled) { background: #a1f0d3; }
 form .error { margin-top: .5rem; }
-.power-dialog { color: inherit; max-width: calc(100% - 2rem); }
-.power-dialog::backdrop { background: #05090bd9; }
+.power-dialog, .message-popup { color: inherit; max-width: calc(100% - 2rem); }
+.power-dialog::backdrop, .message-popup::backdrop { background: #05090bd9; }
 .power-dialog p { margin: .5rem 0 1rem; }
+.message-popup p { margin-top: .75rem; }
+.message-text { color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow-y: auto; }
 .dialog-buttons { justify-content: flex-end; margin-top: 1rem; }
 .danger-solid { background: #803944; border-color: #b95a64; }
 .danger-solid:hover:not(:disabled) { background: #984550; }

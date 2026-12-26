@@ -6,7 +6,7 @@ import time
 from collections import deque
 from contextlib import asynccontextmanager
 from urllib.parse import quote, urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
@@ -24,6 +24,7 @@ from .transfers import IncompleteUpload, TransferStore, UPLOAD_LIMIT, UploadTooL
 LOG = logging.getLogger("rc_dashboard")
 SESSION_SECONDS = 8 * 60 * 60
 SHELL_TICKET_SECONDS = 30
+PHONE_MESSAGE_QUEUE_LIMIT = 20
 
 
 class Passphrase(BaseModel):
@@ -54,7 +55,7 @@ class OpenLink(BaseModel):
         return url
 
 
-class DesktopMessage(BaseModel):
+class MessageText(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str = Field(min_length=1, max_length=4096)
@@ -137,6 +138,7 @@ def create_app(settings: Settings, operations: Operations | None = None):
     host = operations or Operations(settings.actions)
     auth = Auth(settings)
     transfers = TransferStore(settings.transfer_dir)
+    phone_receivers: dict[WebSocket, deque[dict[str, str]]] = {}
     active_shell: tuple[str, asyncio.Event] | None = None
 
     @asynccontextmanager
@@ -207,7 +209,7 @@ def create_app(settings: Settings, operations: Operations | None = None):
                                    "Enter a complete HTTP or HTTPS URL without credentials.")
 
     async def parse_message(request: Request):
-        return await parse_payload(request, DesktopMessage, 65_536, "Message request is too large.",
+        return await parse_payload(request, MessageText, 65_536, "Message request is too large.",
                                    "Enter a text message of up to 4,096 characters.")
 
     def checked_filename(name: str):
@@ -281,12 +283,26 @@ def create_app(settings: Settings, operations: Operations | None = None):
         return {"ok": True}
 
     @app.post("/api/messages", status_code=202, dependencies=[Depends(mutation)])
-    async def show_message(body: DesktopMessage = Depends(parse_message)):
+    async def show_message(body: MessageText = Depends(parse_message)):
         ok, message = await host.show_message(body.text)
         LOG.info("desktop message launch result accepted=%s", ok)
         if not ok:
             raise HTTPException(409, message)
         return {"ok": True}
+
+    @app.post("/api/messages/phone", status_code=201, dependencies=[Depends(mutation)])
+    async def send_phone_message(body: MessageText = Depends(parse_message)):
+        receivers = [queue for socket, queue in phone_receivers.items()
+                     if auth.session(socket.cookies.get(auth.cookie)) is not None]
+        if not receivers:
+            raise HTTPException(409, "Open the dashboard on your phone to receive the message.")
+        available = [queue for queue in receivers if len(queue) < PHONE_MESSAGE_QUEUE_LIMIT]
+        if not available:
+            raise HTTPException(503, "The phone is catching up. Try sending again in a moment.")
+        message = {"id": uuid4().hex, "text": body.text}
+        for queue in available:
+            queue.append(message)
+        return {"id": message["id"]}
 
     @app.post("/api/windows/{window_id}/close", status_code=202, dependencies=[Depends(mutation), Depends(empty_body)])
     async def close_window(window_id: UUID):
@@ -414,6 +430,9 @@ def create_app(settings: Settings, operations: Operations | None = None):
         await socket.accept()
         sent_state = None
         sent_sample = None
+        pending_messages = None
+        if socket.query_params.get("device") == "phone":
+            pending_messages = phone_receivers[socket] = deque()
         try:
             while auth.session(token) is not None:
                 state = host.live_state()
@@ -423,6 +442,9 @@ def create_app(settings: Settings, operations: Operations | None = None):
                     event["state"] = sent_state = state
                 if sample is not None and sample != sent_sample:
                     event["sample"] = sent_sample = sample
+                if pending_messages:
+                    event["phone_messages"] = list(pending_messages)
+                    pending_messages.clear()
                 if event:
                     await asyncio.wait_for(socket.send_json(event), timeout=3)
                 try:
@@ -435,6 +457,8 @@ def create_app(settings: Settings, operations: Operations | None = None):
             await socket.close(code=1008)
         except (WebSocketDisconnect, OSError, TimeoutError):
             return
+        finally:
+            phone_receivers.pop(socket, None)
 
     @app.get("/", include_in_schema=False)
     async def index():
