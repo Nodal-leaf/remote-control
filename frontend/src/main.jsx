@@ -436,7 +436,7 @@ function FileTransfers({ csrf, disabled }) {
   </section>;
 }
 
-function OpenApps({ windows, desktopAvailable, disabled, pending, closeWindow }) {
+function OpenApps({ windows, desktopAvailable, disabled, pending, closeWindow, focusWindow }) {
   const [feedback, setFeedback] = useState(null);
   return <section className="panel actions wide-panel" aria-labelledby="open-apps-heading">
     <h2 id="open-apps-heading">Open apps</h2>
@@ -444,17 +444,23 @@ function OpenApps({ windows, desktopAvailable, disabled, pending, closeWindow })
     {desktopAvailable && !windows && <p>The GNOME window extension is unavailable. After installing it, sign out of GNOME and back in on the laptop.</p>}
     {windows?.length === 0 && <p>No app windows are open.</p>}
     {windows?.length > 0 && <ul className="action-list">
-      {windows.map(item => <li className="action-row" key={item.id}>
-        <div className="action-details">
-          <span>{item.app}</span>
-          {item.title && item.title !== item.app && <p>{item.title}</p>}
-        </div>
-        <button disabled={disabled || !item.can_close || pending[`window-${item.id}`]}
-          aria-label={`Close ${item.title || item.app}`}
-          onClick={() => closeWindow(item.id, setFeedback)}>
-          {pending[`window-${item.id}`] ? 'Closing…' : 'Close'}
-        </button>
-      </li>)}
+      {windows.map(item => {
+        const focusing = pending[`focus-${item.id}`];
+        const closing = pending[`window-${item.id}`];
+        const rowDisabled = disabled || focusing || closing;
+        return <li className="action-row" key={item.id}>
+          <div className="action-details">
+            <span>{item.app}</span>
+            {item.title && item.title !== item.app && <p>{item.title}</p>}
+          </div>
+          <div className="button-row window-actions">
+            <button disabled={rowDisabled} aria-label={`Focus ${item.title || item.app}`}
+              onClick={() => focusWindow(item.id, setFeedback)}>{focusing ? 'Focusing…' : 'Focus'}</button>
+            <button disabled={rowDisabled || !item.can_close} aria-label={`Close ${item.title || item.app}`}
+              onClick={() => closeWindow(item.id, setFeedback)}>{closing ? 'Closing…' : 'Close'}</button>
+          </div>
+        </li>;
+      })}
     </ul>}
     {feedback && <p className={feedback.error ? 'error' : undefined}
       role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
@@ -542,6 +548,9 @@ function Dashboard({ csrf, onSignOut }) {
       {state && <div className="controls">
         <MessageComposer csrf={csrf} disabled={disabled} desktopAvailable={state.desktop_available} isPhone={isPhone} />
         <OpenApps windows={state.windows} desktopAvailable={state.desktop_available} disabled={disabled} pending={pending}
+          focusWindow={(id, report) => act(`focus-${id}`, `/api/windows/${id}/focus`, {
+            report, message: 'Window focus requested.',
+          })}
           closeWindow={(id, report) => act(`window-${id}`, `/api/windows/${id}/close`, {
             report, message: 'Close requested. If the app asks you to save, respond on the laptop.',
           })} />

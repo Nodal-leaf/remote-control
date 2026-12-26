@@ -3,6 +3,7 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const BUS_NAME = 'org.rcdashboard.Windows';
 const OBJECT_PATH = '/org/rcdashboard/Windows';
@@ -13,6 +14,10 @@ const INTERFACE = `
       <arg type="a(sssb)" name="windows" direction="out"/>
     </method>
     <method name="CloseWindow">
+      <arg type="s" name="id" direction="in"/>
+      <arg type="s" name="result" direction="out"/>
+    </method>
+    <method name="FocusWindow">
       <arg type="s" name="id" direction="in"/>
       <arg type="s" name="result" direction="out"/>
     </method>
@@ -57,8 +62,23 @@ export default class DashboardWindows extends Extension {
         });
     }
 
+    _findWindow(id) {
+        return applicationWindows().find(candidate => this.windowIds.get(candidate) === id);
+    }
+
+    FocusWindow(id) {
+        if (Main.sessionMode.isLocked)
+            return 'locked';
+        const window = this._findWindow(id);
+        if (!window)
+            return 'missing';
+        // A D-Bus request arrives outside GNOME's input event handling.
+        Main.activateWindow(window, global.display.get_current_time_roundtrip());
+        return 'requested';
+    }
+
     CloseWindow(id) {
-        const window = applicationWindows().find(candidate => this.windowIds.get(candidate) === id);
+        const window = this._findWindow(id);
         if (!window)
             return 'missing';
         if (!window.can_close())

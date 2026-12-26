@@ -319,6 +319,14 @@ def create_app(settings: Settings, operations: Operations | None = None):
             raise HTTPException(status, message)
         return {"ok": True}
 
+    @app.post("/api/windows/{window_id}/focus", status_code=202, dependencies=[Depends(mutation), Depends(empty_body)])
+    async def focus_window(window_id: UUID):
+        status, message = await host.focus_window(str(window_id))
+        LOG.info("window focus result status=%s", status)
+        if status != 202:
+            raise HTTPException(status, message)
+        return {"ok": True}
+
     @app.get("/api/files", dependencies=[Depends(signed_in)])
     def list_files():
         try:

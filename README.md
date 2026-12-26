@@ -4,7 +4,7 @@ Control a Debian laptop from your phone using a private Tailscale HTTPS address.
 
 Tap **Lock screen** at the top of the dashboard while you're signed into GNOME. The laptop shows the usual GNOME lock screen, and you can unlock it locally as usual.
 
-Under **Open apps**, the dashboard shows each open GNOME app window with its title. Tap **Close** beside a window to request the same action as its close button. If the app asks you to save changes, respond on the laptop. After installing the GNOME window extension for the first time, sign out of GNOME and back in once to load it.
+Under **Open apps**, tap **Focus** to bring a window to the front while GNOME is unlocked. GNOME restores minimized windows and switches to the window's workspace. Tap **Close** to request the same action as the window's close button. If the app asks you to save changes, respond on the laptop. After installing or updating the GNOME window extension, sign out of GNOME and back in once to load it.
 
 The battery card shows the current percentage and whether the laptop is plugged in. Open **Processes** and choose **CPU** or **RAM** to see the top 10 processes by usage. These readings update about every five seconds.
 

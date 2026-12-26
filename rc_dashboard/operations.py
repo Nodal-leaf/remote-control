@@ -208,15 +208,25 @@ class Operations:
         return sorted(windows, key=lambda window: (window["app"].casefold(), window["title"].casefold(), window["id"]))
 
     async def close_window(self, window_id):
+        return await self._window_action("CloseWindow", window_id)
+
+    async def focus_window(self, window_id):
+        return await self._window_action("FocusWindow", window_id)
+
+    async def _window_action(self, method, window_id):
         if not await self.check_desktop():
             return 409, "Sign in to GNOME on the laptop first."
-        result = await self._call_window_service("s", "CloseWindow", "s", window_id)
+        result = await self._call_window_service("s", method, "s", window_id)
         if result == "requested":
             return 202, ""
         if result == "missing":
             return 404, "This window is no longer open."
         if result == "blocked":
             return 409, "GNOME cannot close this window right now."
+        if result == "locked":
+            return 409, "Unlock GNOME on the laptop to focus a window."
+        if method == "FocusWindow":
+            return 503, "Window focus is unavailable. If the extension was just updated, sign out of GNOME and back in."
         return 503, "The GNOME window extension is unavailable."
 
     async def launch(self, key):

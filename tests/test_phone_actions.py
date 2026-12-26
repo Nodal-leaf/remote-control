@@ -18,6 +18,7 @@ ORIGIN = "https://laptop.test.ts.net"
 PASSWORD = "test dashboard passphrase"
 WINDOW_ID = "f8dd32ee-708a-415b-89dd-79f73813e097"
 WINDOW_CLOSE = f"/api/windows/{WINDOW_ID}/close"
+WINDOW_FOCUS = f"/api/windows/{WINDOW_ID}/focus"
 WINDOW_CALL = ["/usr/bin/busctl", "--user", "--json=short", "--auto-start=no", "call",
                "org.rcdashboard.Windows", "/org/rcdashboard/Windows", "org.rcdashboard.Windows"]
 PHONE_MESSAGES = "/api/messages/phone"
@@ -97,6 +98,49 @@ class PhoneActionTests(unittest.TestCase):
                 self.assertEqual(self.client.post(WINDOW_CLOSE, headers=headers).status_code, status)
             execute.side_effect = TimeoutError
             self.assertEqual(self.client.post(WINDOW_CLOSE, headers=headers).status_code, 503)
+
+    def test_focus_window_requires_authorization_and_uses_the_selected_id(self):
+        self.assertEqual(self.client.post(WINDOW_FOCUS).status_code, 401)
+        headers = self.sign_in()
+        reply = {"type": "s", "data": ["requested"]}
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock(return_value=(0, json.dumps(reply)))) as execute:
+            wrong_origin = {**headers, "Origin": "https://other.example"}
+            self.assertEqual(self.client.post(WINDOW_FOCUS, headers=wrong_origin).status_code, 403)
+            self.assertEqual(self.client.post(WINDOW_FOCUS, headers={"Origin": ORIGIN}).status_code, 403)
+            self.assertEqual(self.client.post(WINDOW_FOCUS, headers=headers, json={}).status_code, 400)
+            self.assertEqual(self.client.post("/api/windows/-1/focus", headers=headers).status_code, 422)
+            execute.assert_not_awaited()
+
+            response = self.client.post(WINDOW_FOCUS, headers=headers)
+            self.assertEqual(response.status_code, 202)
+            self.assertEqual(response.json(), {"ok": True})
+            execute.assert_awaited_once_with([*WINDOW_CALL, "FocusWindow", "s", WINDOW_ID],
+                                            timeout=3, output_limit=512 * 1024)
+
+    def test_focus_window_reports_signed_out_locked_missing_and_unavailable(self):
+        headers = self.sign_in()
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=False)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock()) as execute:
+            response = self.client.post(WINDOW_FOCUS, headers=headers)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["detail"], "Sign in to GNOME on the laptop first.")
+            execute.assert_not_awaited()
+
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock()) as execute:
+            for result, status, detail in (
+                ("locked", 409, "Unlock GNOME on the laptop to focus a window."),
+                ("missing", 404, "This window is no longer open."),
+            ):
+                execute.return_value = 0, json.dumps({"type": "s", "data": [result]})
+                response = self.client.post(WINDOW_FOCUS, headers=headers)
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.json()["detail"], detail)
+            execute.return_value = 1, "Unknown method FocusWindow"
+            response = self.client.post(WINDOW_FOCUS, headers=headers)
+            self.assertEqual(response.status_code, 503)
+            self.assertIn("sign out of GNOME and back in", response.json()["detail"])
 
     def test_files_and_links_require_authorization(self):
         payload = {"url": "https://example.com"}
