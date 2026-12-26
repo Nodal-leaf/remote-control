@@ -43,12 +43,20 @@ class OpenLink(BaseModel):
     def web_url(cls, url):
         if "\\" in url or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in url):
             raise ValueError("Invalid URL")
+
+        scheme, separator, address = url.partition(":")
+        if scheme.lower() == "htpps":
+            scheme = "https"
+        implicit_https = not separator or scheme.lower() not in {"http", "https"}
+        if implicit_https:
+            url = f"https://{url.removeprefix('//')}"
+        else:
+            if not address.startswith("//"):
+                address = f"//{address.removeprefix('/')}"
+            url = f"{scheme}:{address}"
+
         try:
             parsed = urlsplit(url)
-            implicit_https = parsed.scheme not in {"http", "https"}
-            if implicit_https:
-                url = f"https://{url}"
-                parsed = urlsplit(url)
             hostname = parsed.hostname or ""
             valid = bool(hostname) and parsed.username is None and parsed.port != 0
             if implicit_https:
