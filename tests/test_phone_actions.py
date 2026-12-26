@@ -164,8 +164,9 @@ class PhoneActionTests(unittest.TestCase):
         url = "https://example.com/a%20b?q=one&next=two#section"
         with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
                 patch("rc_dashboard.operations.execute", new=AsyncMock(return_value=(0, ""))) as execute:
-            for invalid in ("file:///etc/passwd", "javascript:alert(1)", "example.com", "http://",
-                            "https://user:secret@example.com", "https://example.com\n", "https://example.com:bad"):
+            for invalid in ("file:///etc/passwd", "javascript:alert(1)", "custom.scheme://example.com", "http://",
+                            "hello", "https://user:secret@example.com", "user@example.com", "https://example.com\n",
+                            "https://example.com:bad", "example.com:0"):
                 response = self.client.post("/api/links/open", headers=headers, json={"url": invalid})
                 self.assertEqual(response.status_code, 422, invalid)
             execute.assert_not_called()
@@ -178,6 +179,21 @@ class PhoneActionTests(unittest.TestCase):
             response = self.client.post("/api/links/open", headers=headers, json={"url": url})
             self.assertEqual(response.status_code, 409)
             execute.assert_not_called()
+
+    def test_links_default_to_https_for_bare_addresses(self):
+        headers = self.sign_in()
+        with patch.object(self.operations, "check_desktop", new=AsyncMock(return_value=True)), \
+                patch("rc_dashboard.operations.execute", new=AsyncMock(return_value=(0, ""))) as execute:
+            for address, expected in (
+                ("google.com", "https://google.com"),
+                ("example.com:8443/a?q=https://other.example#section", "https://example.com:8443/a?q=https://other.example#section"),
+                ("localhost:8000", "https://localhost:8000"),
+                ("http://localhost:8000", "http://localhost:8000"),
+            ):
+                with self.subTest(address=address):
+                    response = self.client.post("/api/links/open", headers=headers, json={"url": address})
+                    self.assertEqual(response.status_code, 202)
+                    self.assertEqual(execute.await_args.args[0][-3:], ["/usr/bin/firefox-esr", "--new-tab", expected])
 
     def test_message_requires_authorization_and_valid_text(self):
         payload = {"text": "hello"}

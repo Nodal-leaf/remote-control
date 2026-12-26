@@ -12,7 +12,7 @@ Tap **Open shell** and re-enter your dashboard passphrase. The terminal starts i
 
 **File transfers** lets you upload up to 100 MB per file. Tap **Show shared files** to see and download files in the `Dashboard Transfers` folder inside your laptop's Downloads folder. If you copy a file into that folder with the list already open, tap **Refresh** to see it. Uploading a file with the same name keeps both copies.
 
-Under **Desktop apps**, paste an HTTP or HTTPS URL into **Open a link in Firefox** and tap **Open on laptop**. Firefox ESR opens the link on the laptop while you're signed into GNOME.
+Under **Desktop apps**, enter an address such as `google.com` in **Open a link in Firefox**, then tap **Open on laptop**. An address without a scheme opens over HTTPS. Firefox ESR opens the link on the laptop while you're signed into GNOME.
 
 Under **Messages**, enter text and tap **Send message**. From the phone, the message opens in a GNOME popup on the laptop. From the laptop, it opens in a popup in the phone's dashboard while the page is connected. Both popups let you copy the full message or dismiss it.
 

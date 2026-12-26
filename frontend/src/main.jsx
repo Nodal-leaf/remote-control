@@ -240,8 +240,8 @@ function OpenLink({ csrf, disabled }) {
   return <form className="link-form" onSubmit={submit}>
     <label htmlFor="open-url">Open a link in Firefox</label>
     <div className="form-row">
-      <input id="open-url" type="url" value={url} onChange={event => setUrl(event.target.value)}
-        placeholder="https://example.com" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+      <input id="open-url" type="text" inputMode="url" value={url} onChange={event => setUrl(event.target.value)}
+        placeholder="example.com" autoCapitalize="off" autoCorrect="off" spellCheck={false}
         disabled={disabled || busy} maxLength={4096} required />
       <button disabled={disabled || busy}>{busy ? 'Opening…' : 'Open on laptop'}</button>
     </div>

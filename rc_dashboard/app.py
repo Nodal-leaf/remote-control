@@ -45,9 +45,16 @@ class OpenLink(BaseModel):
             raise ValueError("Invalid URL")
         try:
             parsed = urlsplit(url)
-            valid_port = parsed.port is None or parsed.port > 0
-            valid = (parsed.scheme in {"http", "https"} and parsed.hostname
-                     and parsed.username is None and valid_port)
+            implicit_https = parsed.scheme not in {"http", "https"}
+            if implicit_https:
+                url = f"https://{url}"
+                parsed = urlsplit(url)
+            hostname = parsed.hostname or ""
+            valid = bool(hostname) and parsed.username is None and parsed.port != 0
+            if implicit_https:
+                # Distinguish a host and optional port from schemes like javascript: or file:.
+                valid = (valid and not parsed.netloc.endswith(":")
+                         and (hostname == "localhost" or "." in hostname.strip(".") or ":" in hostname))
         except ValueError:
             valid = False
         if not valid:
@@ -206,7 +213,7 @@ def create_app(settings: Settings, operations: Operations | None = None):
 
     async def parse_link(request: Request):
         return await parse_payload(request, OpenLink, 32_768, "Link request is too large.",
-                                   "Enter a complete HTTP or HTTPS URL without credentials.")
+                                   "Enter an HTTP or HTTPS address without credentials, such as example.com.")
 
     async def parse_message(request: Request):
         return await parse_payload(request, MessageText, 65_536, "Message request is too large.",
